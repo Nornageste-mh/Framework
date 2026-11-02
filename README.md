@@ -130,6 +130,20 @@ TransparentHer 就是这么丢掉 `[朗读]` 诊断日志块和 `UiNav.Diag()` �
 | `Plugin.CfgQuitConfirm` | `A11yHost.CfgQuitConfirm` | 危险操作二次确认 |
 | `Plugin.CfgQuitNames` | `A11yHost.CfgQuitNames` | 需确认的控件名 |
 
+### 逐作层必做：绑一个「切换语音后端按键」
+
+`Speech.CycleAvailable()` 是 L1 能力（0.2.0.0 起），但**按键必须在逐作层注册** ——
+平台层不知道逐作的配置项，也不会自己读键。所以每个作品的 `Plugin.cs` 都要：
+
+1. 注册配置 `"切换语音后端按键"`，默认 `Alt+Shift+F9`（避开游戏自己的键，以及各作己用的 F9）；
+2. 在 `Update` / `TickOnce` 里用 `Hotkey.Down(spec)` 判边沿（支持 `Alt+Shift+F9` 这类写法）；
+3. 把 `Speech.CycleAvailable()` 的**返回值经 `Repeat.Say` 念出来** —— 不要用 `Speech.Speak`：
+   逐作层直接走 Speech 会绕过重读缓冲区，`tools/lint_repeat.ps1` 会拦。
+
+为什么这是「规则」而不是「可选」：读屏可能中途退出、后启动或探测失败（NVDA 重启、
+Tolk 探测不到、SAPI 声卡切换）。没有这个键，玩家在游戏里**没有任何自救手段**，
+只能退出游戏重进 —— 而 `Ready()` 的 10s 重试只覆盖「启动时不可用」这一种情况。
+
 平台层**代码里**已经一处 `Plugin.` 引用都不剩（注释里保留旧写法作说明；`tools/compile_check.ps1` 会剥掉注释后断言这件事）。
 
 ---
