@@ -59,6 +59,9 @@ DOC_FILES = [
     # 第 0 条纪律的逐作判定表：每个新作都必须先填它（A/B/C 勾选 + 逐界面清点）。
     # 生成到作品根目录 docs/ 下，README 与问卷/可行性验证都指向它。
     ("docs/templates/交互形态判定.md",     "docs/交互形态判定.md"),
+    # 0.2.7.1：逐作项目状态单入口（模块索引 / 证据等级 / 待实机 / 遗留）。
+    # 接手与交接先读它；详细内容仍在模块文档，不往这一页堆长文。
+    ("docs/templates/project_status.md",   "docs/project_status.md"),
 ]
 
 
@@ -124,6 +127,8 @@ def smoke_check(out, ns, route):
         "mod/src/%s/%s.csproj" % (ns, ns),
         # 第 0 条纪律：新作的出厂形态必须带判定表，而不是带「导航模式」默认键
         "docs/交互形态判定.md",
+        # 0.2.7.1：项目状态单入口，交接与「待实机 / 遗留」以它为准
+        "docs/project_status.md",
     ]
     for rel in must:
         if not os.path.isfile(os.path.join(out, rel.replace("/", os.sep))):
@@ -196,6 +201,12 @@ def smoke_check(out, ns, route):
         t, _ = read(judge)
         if "第 0 条纪律" not in t:
             problems.append("docs/交互形态判定.md 缺少「第 0 条纪律」口径（判定表模板被改坏？）")
+    status = os.path.join(out, "docs", "project_status.md")
+    if os.path.isfile(status):
+        t, _ = read(status)
+        if "模块索引" not in t or "待实机验证" not in t:
+            problems.append("docs/project_status.md 缺少「模块索引 / 待实机验证」"
+                            "（状态单入口模板被改坏？）")
     # 5) 第 0 条纪律：模板默认值必须是「遗留导航模式关闭」，不能让新作一生成就带着
     #    补丁专属的模式键。卡的是 Plugin 模板的真实输出，不是文档措辞。
     plugin = os.path.join(out, "mod", "src", ns, "Plugin.cs")
@@ -643,6 +654,7 @@ def main():
     print("下一步（按这个顺序）：")
     print("  0. 先填 docs/交互形态判定.md —— 第 0 条纪律：A/B/C 判定 + 逐界面键盘操作清点。")
     print("     **没判定不许进 P2**；界面操作不要用补丁专属的「导航模式」键（UiNav 默认已关）。")
+    print("     顺手填 docs/project_status.md —— 单入口：模块索引 / 证据等级 / 待实机 / 遗留。")
     print("  1. 按判定填 mod/src/%s/Plugin.cs —— A 类删掉 UiNav 调用只留朗读；" % a.ns)
     print("     B/C 类把键接在游戏自己的输入/焦点/动作函数上（补丁点反编译实查）。")
     print("  2. 填 mod/src/%s/UiNav.Game.cs  —— 只有遗留导航模式/B/C 需要别名表时才填；" % a.ns)
@@ -664,6 +676,8 @@ README_SKELETON = """# {ns}
 ## 说明
 
 TODO 这个补丁做了什么、覆盖哪些内容、明确**不做什么**。
+
+项目状态与模块索引见 `docs/project_status.md`；界面键盘能力见 `docs/交互形态判定.md`。
 
 ## 安装（仅限正版玩家）
 
