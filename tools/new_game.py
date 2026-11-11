@@ -56,6 +56,9 @@ DOC_FILES = [
     ("docs/templates/安装说明.md",         "mod/package/安装说明.md"),
     ("docs/templates/常见问题.md",         "mod/package/常见问题.md"),
     ("docs/无障碍补丁流水线.md",           "docs/无障碍补丁流水线.md"),
+    # 第 0 条纪律的逐作判定表：每个新作都必须先填它（A/B/C 勾选 + 逐界面清点）。
+    # 生成到作品根目录 docs/ 下，README 与问卷/可行性验证都指向它。
+    ("docs/templates/交互形态判定.md",     "docs/交互形态判定.md"),
 ]
 
 
@@ -119,6 +122,8 @@ def smoke_check(out, ns, route):
         "mod/src/%s/Choices.cs" % ns,
         "mod/src/%s/GlobalKeys.cs" % ns,
         "mod/src/%s/%s.csproj" % (ns, ns),
+        # 第 0 条纪律：新作的出厂形态必须带判定表，而不是带「导航模式」默认键
+        "docs/交互形态判定.md",
     ]
     for rel in must:
         if not os.path.isfile(os.path.join(out, rel.replace("/", os.sep))):
@@ -174,9 +179,35 @@ def smoke_check(out, ns, route):
             if re.search(r"(?m)^\s*(?://|#)?\s*@@(ROUTE|ENDROUTE)", t):
                 problems.append("残留 @@ROUTE 标记行：%s" % rel)
 
+    # 4) 第 0 条纪律：出厂形态不能是「按 Tab 进入/退出导航模式」。
+    #    只卡「默认快捷键」这一类文案 —— 说明性的「本补丁不提供导航模式」是允许的。
+    readme = os.path.join(out, "README.md")
+    if os.path.isfile(readme):
+        t, _ = read(readme)
+        bad_pat = re.compile(
+            r"Tab[^\n]{0,40}(进入|退出)[^\n]{0,20}导航模式"
+            r"|(进入|退出)[^\n]{0,20}界面导航模式")
+        m = bad_pat.search(t)
+        if m:
+            problems.append("README 仍把导航模式当默认快捷键：%r"
+                            "（第 0 条纪律禁止；界面操作请写 A/B/C 口径）" % m.group(0))
+    judge = os.path.join(out, "docs", "交互形态判定.md")
+    if os.path.isfile(judge):
+        t, _ = read(judge)
+        if "第 0 条纪律" not in t:
+            problems.append("docs/交互形态判定.md 缺少「第 0 条纪律」口径（判定表模板被改坏？）")
+    # 5) 第 0 条纪律：模板默认值必须是「遗留导航模式关闭」，不能让新作一生成就带着
+    #    补丁专属的模式键。卡的是 Plugin 模板的真实输出，不是文档措辞。
+    plugin = os.path.join(out, "mod", "src", ns, "Plugin.cs")
+    if os.path.isfile(plugin):
+        t, _ = read(plugin)
+        if '"菜单键盘导航（遗留）", false' not in t:
+            problems.append("Plugin.cs 的 CfgMenuNav 不是默认关闭的遗留项"
+                            "（第 0 条纪律：新作默认不得启用导航模式）")
+
     if problems:
         sys.exit("生成后自检失败（%d 项）：\n  - %s" % (len(problems), "\n  - ".join(problems)))
-    print("自检通过：csproj XML / NameAlias 查重 / 关键文件 / 无占位符与路线标记")
+    print("自检通过：csproj XML / NameAlias 查重 / 关键文件 / 无占位符与路线标记 / 第 0 条纪律")
 
 
 # ============================ 非 Unity 路线守卫 ============================
@@ -610,9 +641,13 @@ def main():
             print("  ... 其余 %d 个" % (len(skipped) - 40))
     print()
     print("下一步（按这个顺序）：")
-    print("  1. 填 mod/src/%s/UiNav.Game.cs  —— 别名表与姓名框探测，**每一条都要有依据**" % a.ns)
-    print("  2. 填 mod/src/%s/TextProc.cs    —— 先用 P0 导出的剧本表离线跑规则" % a.ns)
-    print("  3. 填 mod/src/%s/Plugin.cs      —— 配置项里的实测数字与补丁点（反编译实查）" % a.ns)
+    print("  0. 先填 docs/交互形态判定.md —— 第 0 条纪律：A/B/C 判定 + 逐界面键盘操作清点。")
+    print("     **没判定不许进 P2**；界面操作不要用补丁专属的「导航模式」键（UiNav 默认已关）。")
+    print("  1. 按判定填 mod/src/%s/Plugin.cs —— A 类删掉 UiNav 调用只留朗读；" % a.ns)
+    print("     B/C 类把键接在游戏自己的输入/焦点/动作函数上（补丁点反编译实查）。")
+    print("  2. 填 mod/src/%s/UiNav.Game.cs  —— 只有遗留导航模式/B/C 需要别名表时才填；" % a.ns)
+    print("     A 类不需要这个文件，别名表**每一条都要有依据**。")
+    print("  3. 填 mod/src/%s/TextProc.cs    —— 先用 P0 导出的剧本表离线跑规则" % a.ns)
     print("  4. 填 mod/src/%s/Choices.cs   —— 选项读取/数字键，骨架只留了空 Update" % a.ns)
     print("  5. 填 probe/、README.md、NOTICE.md、CHANGELOG.md；然后 cd mod; .\\build.ps1")
     print()
@@ -636,17 +671,24 @@ TODO 见 mod/package/安装说明.md。
 
 ## 主要快捷键
 
+### 朗读快捷键
+
 | 快捷键 | 功能 |
 |---|---|
 | @@B@@1@@B@@-@@B@@9@@B@@ | 选择对应编号的选项 |
 | @@B@@0@@B@@ | 限时选择里「立刻沉默」 |
 | @@B@@Backspace@@B@@ | 重读最近朗读过的一段 |
-| @@B@@Tab@@B@@ | 进入 / 退出界面导航模式 |
-| @@B@@↑@@B@@ @@B@@↓@@B@@ | 上一项 / 下一项 |
-| @@B@@←@@B@@ @@B@@→@@B@@ | 调整滑条 |
-| @@B@@回车@@B@@ / @@B@@空格@@B@@ | 导航模式下激活控件；否则交给游戏推进剧情 |
-| @@B@@Home@@B@@ / @@B@@End@@B@@ | 第一项 / 最后一项 |
-| @@B@@PageUp@@B@@ / @@B@@PageDown@@B@@ | 切换面板组 |
+
+### 界面操作
+
+**本补丁不提供需要按热键进入的「导航模式」。** 界面操作是游戏本身键盘能力的复用 / 补全：
+进入界面直接用键盘操作，无需切换状态。
+
+- 方向键 / 回车 / 空格等键在各个界面里是什么意思，取决于**本作自己的**键盘控制，
+  不是补丁定义的键。
+- 本作属于 A（游戏已有完全键盘控制）/ B（补全缺失的键盘能力）/ C（制造键盘控制）哪一条，
+  以及仍未能解决的遗留缺陷：TODO 填 `docs/交互形态判定.md`。
+- 若本作提供遗留导航模式，在此单列并说明**不是推荐做法**：TODO（没有就删掉这一行）
 
 **游戏原生占用的键**（模组不会去抢，也不要拿来当重读键）：TODO 反编译实查后填写。
 

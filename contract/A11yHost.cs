@@ -43,6 +43,18 @@ namespace A11yFramework
     ///
     /// 这一条由 tools/compile_check.ps1 机械验证：它编译 platform\ 时
     /// **不引用 Assembly-CSharp** —— 编得过，就说明平台层确实没有游戏类型依赖。
+    ///
+    /// === 第 0 条纪律（docs/交互形态纪律.md）===
+    ///
+    /// 本契约里与 UiNav 有关的字段（CfgVisibleOnly / CfgSortByPosition /
+    /// CfgExcludeNames / CfgQuitConfirm / CfgQuitNames / BlockGameAdvance /
+    /// TickUiNav / ShouldMuteUnitySubmit / NavTogglePressed）**全部是 0.2.x 遗留
+    /// 导航模式用的**：
+    ///   · 新作默认**不启用**（Plugin 模板里 CfgMenuNav 默认 false）；
+    ///   · 界面的键盘操作按 docs/交互形态判定.md 判定的 A / B / C 路线实现 ——
+    ///     A 类只朗读；B / C 类补在**游戏自己的**输入 / 焦点 / 动作函数上；
+    ///   · 任何情况下都**不许**新增「进入 / 退出导航模式」这类补丁专属状态键。
+    /// 保留这些字段只为让已发布老作品逐字节不变 —— **保留不等于推荐**。
     /// </summary>
     internal static class A11yHost
     {
@@ -100,40 +112,55 @@ namespace A11yFramework
         /// </summary>
         internal static ConfigEntry<string> CfgSpeechBackend;
 
-        /// <summary>朗读诊断日志：开启后每一句被朗读的文本都写一行 <c>[朗读]</c>。</summary>
+        /// <summary>
+        /// 朗读诊断日志：开启后每一句被朗读的文本都写一行 <c>[朗读]</c>。
+        /// 【遗留·UiNav 导航模式】下的控件扫描日志也走本开关；新作默认不启用导航模式，
+        /// 本项只剩朗读行 —— 诊断日志不依赖导航模式。
+        /// </summary>
         internal static ConfigEntry<bool> CfgDiagLog;
 
         /// <summary>
-        /// 导航是否只收录「画面上真的看得见、点得到」的控件。
+        /// 【遗留·UiNav 导航模式专用】导航是否只收录「画面上真的看得见、点得到」的控件。
         ///
         /// 默认 true。游戏里大量控件是 active 的却停在画面外，或被面板挡住
         /// （IL2CPP 那作尤其明显：Naninovel 面板靠 CanvasGroup.alpha 显隐，
         /// alpha=0 时 GameObject 仍然 active）。false 只在误排除正常按钮时才用。
+        /// 新作默认不启用（Plugin 模板里 CfgMenuNav=false），A / B / C 判定见
+        /// docs/交互形态纪律.md 与 docs/交互形态判定.md；保留只为老作逐字节不变，
+        /// **不等于推荐**。
         /// </summary>
         internal static ConfigEntry<bool> CfgVisibleOnly;
 
         /// <summary>
-        /// 导航是否按屏幕位置排序（先上后下、同一行先左后右）。
+        /// 【遗留·UiNav 导航模式专用】导航是否按屏幕位置排序（先上后下、同一行先左后右）。
         ///
         /// 默认 true，让「第几项」和画面对得上。false 则回退到按渲染层级
         /// （兄弟序号路径）排序。注意：**两种都必须是严格字典序** ——
         /// List.Sort 的比较函数一旦不满足传递性，结果任意而且不报错（流水线 G9）。
+        /// 新作默认不启用；保留只为老作逐字节不变，不等于推荐。
         /// </summary>
         internal static ConfigEntry<bool> CfgSortByPosition;
 
         /// <summary>
-        /// 人工排除名单（逗号分隔，中英文逗号都认），按**祖先链**匹配。
+        /// 【遗留·UiNav 导航模式专用】人工排除名单（逗号分隔，中英文逗号都认），按**祖先链**匹配。
         ///
         /// 按祖先链而不是只比自己：噪音往往是一个容器里面套着几个按钮，
         /// 只比自己的话容器被排掉了、子按钮还会留在列表里（流水线 §5.3 belfry 那条）。
         /// 名单里的名字必须来自探针的场景树转储实查，不许猜（流水线 §7 铁律 1）。
+        /// 新作默认不启用；保留只为老作逐字节不变，不等于推荐。
         /// </summary>
         internal static ConfigEntry<string> CfgExcludeNames;
 
-        /// <summary>危险操作（退出游戏 / 删除存档）是否需要二次确认。</summary>
+        /// <summary>
+        /// 【遗留·UiNav 导航模式专用】危险操作（退出游戏 / 删除存档）是否需要二次确认。
+        /// 新作默认不启用；保留只为老作逐字节不变，不等于推荐。
+        /// </summary>
         internal static ConfigEntry<bool> CfgQuitConfirm;
 
-        /// <summary>哪些控件需要二次确认，按对象名**全等**匹配（不是正则，见流水线 G12）。</summary>
+        /// <summary>
+        /// 【遗留·UiNav 导航模式专用】哪些控件需要二次确认，按对象名**全等**匹配
+        /// （不是正则，见流水线 G12）。新作默认不启用；保留只为老作逐字节不变，不等于推荐。
+        /// </summary>
         internal static ConfigEntry<string> CfgQuitNames;
 
         /// <summary>
@@ -175,7 +202,7 @@ namespace A11yFramework
         // ====================================================================
 
         /// <summary>
-        /// 导航模式下是否拦截「推进剧情」。
+        /// 【遗留·UiNav 导航模式专用】导航模式下是否拦截「推进剧情」。
         ///
         /// 典型填法：<c>A11yHost.BlockGameAdvance = () =&gt; UiNav.BlockGameAdvance;</c>
         ///
@@ -183,13 +210,22 @@ namespace A11yFramework
         /// 而在**挂到哪个方法上**（三作的挂载点名字各不相同，见流水线 §2.3b）。
         /// 挂载点属于逐作层，所以由逐作层把「UiNav 的判断」接到自己的补丁上。
         /// 留空表示「不拦截」，L1 会当作 false 处理。
+        ///
+        /// ⚠ 新作默认**不启用**（Plugin 模板里 CfgMenuNav=false），A / B / C 判定见
+        /// docs/交互形态纪律.md 与 docs/交互形态判定.md。保留只为老作逐字节不变，
+        /// **不等于推荐**。
         /// </summary>
         internal static Func<bool> BlockGameAdvance;
 
         /// <summary>
-        /// 每帧入口。由逐作的 Plugin.Update 调用，逐作在这里决定要不要跑 UiNav。
+        /// 【遗留·UiNav 导航模式专用】每帧入口。由逐作的 Plugin.Update 调用。
         ///
-        /// 典型填法（《钟塔》Mono 路线）：
+        /// ⚠ 新作默认**不启用**：界面键盘操作按 docs/交互形态判定.md 判定的
+        /// A / B / C 实现 —— A 类只朗读、不要跑 UiNav；B / C 类补在**游戏自己的**
+        /// 输入 / 焦点 / 动作函数上，也不需要这个钩子。
+        /// 下面这段示例代码是**遗留接法**（0.2.x 导航模式），不要照抄进新作。
+        ///
+        /// 典型填法（《钟塔》Mono 路线，**遗留接法**）：
         /// <code>
         /// A11yHost.TickUiNav = () =&gt;
         /// {
@@ -205,15 +241,27 @@ namespace A11yFramework
         /// 《透明的她》必须常驻关（游戏全代码没有 SetSelectedGameObject，
         /// 不关的话鼠标点过的按钮会在按空格推进剧情时被重复点击）。
         /// **两作给出了两个相反的正确答案，所以这一条必须逐作判定。**
+        ///
+        /// 保留这个钩子只为老作逐字节不变，**不等于推荐**。
         /// </summary>
         internal static Action TickUiNav;
 
-        /// <summary>导航模式是否要接管这一下「回车 / 空格」的 submit（对应 UiNav.ShouldMuteUnitySubmit）。</summary>
+        /// <summary>
+        /// 【遗留·UiNav 导航模式专用】导航模式是否要接管这一下「回车 / 空格」的 submit
+        /// （对应 UiNav.ShouldMuteUnitySubmit）。新作默认不启用；保留只为老作逐字节不变，
+        /// 不等于推荐。
+        /// </summary>
         internal static Func<bool> ShouldMuteUnitySubmit;
 
         /// <summary>
-        /// 「这一帧要不要切换导航模式」。**只增不改**（0.2.2）：留空时平台层保持原来的行为 ——
+        /// 【遗留·UiNav 导航模式专用】「这一帧要不要切换导航模式」。
+        /// **只增不改**（0.2.2）：留空时平台层保持原来的行为 ——
         /// <c>KeyEdge.Pressed(KeyCode.Tab)</c>，前三作逐字节不变。
+        ///
+        /// ⚠ 这个钩子存在的前提就是「有一个补丁专属的模式要切换」，这正是第 0 条纪律
+        /// 禁止的形态。新作默认**不启用**（Plugin 模板里 CfgMenuNav=false），
+        /// A / B / C 判定见 docs/交互形态纪律.md 与 docs/交互形态判定.md。
+        /// 保留只为老作逐字节不变，**不等于推荐**；下面的示例代码是遗留接法。
         ///
         /// === 为什么开关不能由平台层直接读配置项 ===
         ///
