@@ -1,0 +1,84 @@
+using System;
+
+namespace NAMESPACE
+{
+    /// <summary>
+    /// Optional direct Windows backend wrapper wired to SpeechQueue. The sample uses Zdsr;
+    /// replace Zdsr.xxx with Sapi.xxx or Nvda.xxx only when that is the single confirmed route.
+    /// All native calls and recovery checks belong to SpeechQueue's owner thread.
+    /// </summary>
+    public static class ScreenReader
+    {
+        private static readonly object Gate = new object();
+        private static SpeechQueue _queue;
+        private static volatile bool _available;
+        private static string _lastOutputError = "";
+
+        /// <summary>Last observed native availability; not proof of audible output.</summary>
+        public static bool IsAvailable { get { return _available; } }
+
+        /// <summary>Start the single speech owner. Call after loader initialization, not under a loader lock.</summary>
+        public static void Initialize()
+        {
+            lock (Gate)
+            {
+                if (_queue != null && _queue.IsAlive) return;
+                _queue = new SpeechQueue(
+                    () =>
+                    {
+                        _lastOutputError = "";
+                        bool ready = Zdsr.Initialize();
+                        _available = ready;
+                        if (ready)
+                            DebugLogger.Warn("ZDSR backend ready from " + Zdsr.LoadedFrom + " (state " + Zdsr.State + ").");
+                        else
+                            DebugLogger.Warn("ZDSR backend unavailable: " + Zdsr.LastError);
+                    },
+                    (text, interrupt) =>
+                    {
+                        if (!Zdsr.IsLoaded) return;
+                        if (Zdsr.Speak(text, interrupt))
+                        {
+                            _lastOutputError = "";
+                            _available = Zdsr.IsAvailable;
+                            return;
+                        }
+                        string error = Zdsr.LastError;
+                        _available = Zdsr.IsAvailable;
+                        if (!string.Equals(error, _lastOutputError, StringComparison.Ordinal))
+                        {
+                            _lastOutputError = error;
+                            DebugLogger.Warn("ZDSR output rejected: " + error);
+                        }
+                    },
+                    () =>
+                    {
+                        if (Zdsr.IsLoaded && !Zdsr.Stop())
+                        {
+                            string error = Zdsr.LastError;
+                            if (!string.Equals(error, _lastOutputError, StringComparison.Ordinal))
+                            {
+                                _lastOutputError = error;
+                                DebugLogger.Warn("ZDSR stop rejected: " + error);
+                            }
+                        }
+                    },
+                    () =>
+                    {
+                        _lastOutputError = "";
+                        _available = false;
+                        Zdsr.Shutdown();
+                    });
+            }
+        }
+
+        /// <summary>Submit player-triggered text with interruption by default.</summary>
+        public static void Say(string text, bool interrupt = true) { _queue?.Say(text, interrupt); }
+        /// <summary>FIFO dispatch with interrupt=false. Actual backend completion must be tested.</summary>
+        public static void SayQueued(string text) { Say(text, false); }
+        /// <summary>Clear pending application speech and request backend stop.</summary>
+        public static void Stop() { _queue?.Stop(); }
+        /// <summary>Finish cleanup on the backend owner thread.</summary>
+        public static void Shutdown() { _queue?.Shutdown(); }
+    }
+}

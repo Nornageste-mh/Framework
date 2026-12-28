@@ -1,0 +1,27 @@
+using BepInEx.Configuration;
+
+namespace NAMESPACE
+{
+    /// <summary>Optional persisted settings. Add an in-game menu only after its keys and input owner are verified.</summary>
+    public static class ModConfig
+    {
+        private static ConfigEntry<int> _verbosity;
+        private static ConfigEntry<bool> _announceEmptyStates;
+
+        /// <summary>Announcement detail level, from 0 to 2.</summary>
+        public static int Verbosity => _verbosity.Value;
+
+        /// <summary>Whether empty lists produce a localized announcement.</summary>
+        public static bool AnnounceEmptyStates => _announceEmptyStates.Value;
+
+        /// <summary>Initialize from Main.Awake after Loc.Initialize.</summary>
+        public static void Initialize(ConfigFile config)
+        {
+            _verbosity = config.Bind("Accessibility", "Verbosity", 1,
+                new ConfigDescription(Loc.Get("settings_verbosity_description"),
+                    new AcceptableValueRange<int>(0, 2)));
+            _announceEmptyStates = config.Bind("Accessibility", "AnnounceEmptyStates", true,
+                Loc.Get("settings_empty_description"));
+        }
+    }
+}

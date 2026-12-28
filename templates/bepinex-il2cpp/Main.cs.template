@@ -1,0 +1,23 @@
+using BepInEx;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+
+namespace NAMESPACE
+{
+    [BepInPlugin("com.AUTHOR.MODNAME","MODNAME","1.0.0")]
+    public sealed class Main : BasePlugin
+    {
+        public static bool DebugMode { get; set; }
+        public new static ManualLogSource Log { get; private set; }
+        public override void Load()
+        {
+            Log = base.Log;
+            Log.LogInfo("MODNAME IL2CPP Load probe; replace with a unique build stamp.");
+            Loc.Initialize();
+            ScreenReader.Initialize();
+            ScreenReader.Say(Loc.Get("mod_loaded"));
+            // Attach only proven game events; do not create a frame scanner by default.
+            // Explicit unload requires the chosen loader's actual contract, not Mono OnDestroy.
+        }
+    }
+}

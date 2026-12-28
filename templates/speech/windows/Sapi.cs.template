@@ -1,0 +1,212 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace NAMESPACE
+{
+    /// <summary>
+    /// Optional direct Windows SAPI5 voice adapter for the one speech owner thread.
+    /// Adapted from A11yFramework (MIT, Copyright (c) 2026 Nornageste-mh);
+    /// modified for this template: standalone diagnostics, owner-thread contract and English comments.
+    ///
+    /// Uses CoCreateInstance and ISpVoice vtable slots because Unity Mono may not support
+    /// Type.GetTypeFromProgID("SAPI.SpVoice") late binding. This is the system voice, not the
+    /// player's screen reader voice. Initialize and Shutdown must run on the same owner thread.
+    /// </summary>
+    internal static class Sapi
+    {
+        [DllImport("ole32.dll")]
+        private static extern int CoInitializeEx(IntPtr reserved, uint coInit);
+
+        [DllImport("ole32.dll")]
+        private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context,
+                                                   ref Guid iid, out IntPtr instance);
+
+        [DllImport("ole32.dll")]
+        private static extern void CoUninitialize();
+
+        private const uint CoinitApartmentThreaded = 0x2;
+        private const uint ClsctxAll = 0x17;
+        private const uint SpfAsync = 1;
+        private const uint SpfPurgeBeforeSpeak = 2;
+
+        private static readonly Guid ClsidSpVoice = new Guid("96749377-3391-11d2-9ee3-00c04f797396");
+        private static readonly Guid IidISpVoice = new Guid("6c44df74-72b9-4992-a1ec-ef996e0422d4");
+
+        // ISpVoice inherits IUnknown through ISpEventSource and ISpNotifySource.
+        private const int VtRelease = 2;
+        private const int VtSpeak = 20;
+        private const int VtGetRate = 29;
+        private const int VtGetVolume = 31;
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate uint ReleaseDelegate(IntPtr self);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int SpeakDelegate(IntPtr self, IntPtr text, uint flags, IntPtr streamNumber);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetRateDelegate(IntPtr self, out int rate);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetVolumeDelegate(IntPtr self, out ushort volume);
+
+        private static IntPtr _voice = IntPtr.Zero;
+        private static SpeakDelegate _speak;
+        private static ReleaseDelegate _release;
+        private static bool _comInitialized;
+
+        /// <summary>Last diagnostic from initialization or a call; empty after successful init.</summary>
+        public static string LastError = "";
+        /// <summary>Whether an ISpVoice instance is currently created.</summary>
+        public static bool IsAvailable { get { return _voice != IntPtr.Zero; } }
+        /// <summary>Alias matching the owner-thread adapter convention.</summary>
+        public static bool IsLoaded { get { return _voice != IntPtr.Zero; } }
+        /// <summary>True when rate and volume were readable after creation (vtable sanity check).</summary>
+        public static bool HasProperties { get; private set; }
+        /// <summary>Current voice rate read during initialization; 0 when unavailable.</summary>
+        public static int Rate { get; private set; }
+        /// <summary>Current voice volume read during initialization; 0 when unavailable.</summary>
+        public static int Volume { get; private set; }
+
+        /// <summary>Create ISpVoice on the speech owner thread. Never call under a loader lock.</summary>
+        public static bool Initialize()
+        {
+            if (_voice != IntPtr.Zero) return true;
+            LastError = "";
+            HasProperties = false;
+            Rate = 0;
+            Volume = 0;
+
+            try
+            {
+                int hr = CoInitializeEx(IntPtr.Zero, CoinitApartmentThreaded);
+                // S_OK/S_FALSE initialize this thread; RPC_E_CHANGED_MODE may still allow
+                // creating a both-threaded SpVoice, but this thread must not call CoUninitialize.
+                _comInitialized = hr >= 0;
+
+                Guid clsid = ClsidSpVoice;
+                Guid iid = IidISpVoice;
+                IntPtr instance;
+                hr = CoCreateInstance(ref clsid, IntPtr.Zero, ClsctxAll, ref iid, out instance);
+                if (hr < 0 || instance == IntPtr.Zero)
+                {
+                    LastError = "CoCreateInstance(SpVoice) failed: 0x" + hr.ToString("X8");
+                    CleanupComOnFailure();
+                    return false;
+                }
+
+                _voice = instance;
+                IntPtr vtable = Marshal.ReadIntPtr(instance);
+                _release = (ReleaseDelegate)Marshal.GetDelegateForFunctionPointer(
+                    Marshal.ReadIntPtr(vtable, VtRelease * IntPtr.Size), typeof(ReleaseDelegate));
+                _speak = (SpeakDelegate)Marshal.GetDelegateForFunctionPointer(
+                    Marshal.ReadIntPtr(vtable, VtSpeak * IntPtr.Size), typeof(SpeakDelegate));
+                GetRateDelegate getRate = (GetRateDelegate)Marshal.GetDelegateForFunctionPointer(
+                    Marshal.ReadIntPtr(vtable, VtGetRate * IntPtr.Size), typeof(GetRateDelegate));
+                GetVolumeDelegate getVolume = (GetVolumeDelegate)Marshal.GetDelegateForFunctionPointer(
+                    Marshal.ReadIntPtr(vtable, VtGetVolume * IntPtr.Size), typeof(GetVolumeDelegate));
+
+                int rate;
+                ushort volume;
+                int hrRate = getRate(_voice, out rate);
+                int hrVolume = getVolume(_voice, out volume);
+                HasProperties = hrRate >= 0 && hrVolume >= 0;
+                if (hrRate >= 0) Rate = rate;
+                if (hrVolume >= 0) Volume = volume;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LastError = "SAPI initialization failed: " + ex.Message;
+                Shutdown();
+                return false;
+            }
+        }
+
+        private static void CleanupComOnFailure()
+        {
+            try { if (_comInitialized) CoUninitialize(); } catch { }
+            _comInitialized = false;
+        }
+
+        /// <summary>Speak asynchronously; interrupt adds SPF_PURGEBEFORESPEAK.</summary>
+        public static bool Speak(string text, bool interrupt)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                LastError = "No text supplied.";
+                return false;
+            }
+            if (_voice == IntPtr.Zero || _speak == null)
+            {
+                LastError = "SAPI is not initialized.";
+                return false;
+            }
+
+            IntPtr nativeText = IntPtr.Zero;
+            try
+            {
+                nativeText = Marshal.StringToHGlobalUni(text);
+                uint flags = SpfAsync | (interrupt ? SpfPurgeBeforeSpeak : 0);
+                int hr = _speak(_voice, nativeText, flags, IntPtr.Zero);
+                if (hr < 0)
+                {
+                    LastError = "ISpVoice::Speak failed: 0x" + hr.ToString("X8");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LastError = "SAPI Speak failed: " + ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (nativeText != IntPtr.Zero) Marshal.FreeHGlobal(nativeText);
+            }
+        }
+
+        /// <summary>Clear queued speech by calling Speak with null text and purge flag.</summary>
+        public static bool Stop()
+        {
+            if (_voice == IntPtr.Zero || _speak == null)
+            {
+                LastError = "SAPI is not initialized.";
+                return false;
+            }
+            try
+            {
+                int hr = _speak(_voice, IntPtr.Zero, SpfAsync | SpfPurgeBeforeSpeak, IntPtr.Zero);
+                if (hr < 0)
+                {
+                    LastError = "ISpVoice::Speak purge failed: 0x" + hr.ToString("X8");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LastError = "SAPI stop failed: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>Release the voice and uninitialize COM on the same owner thread.</summary>
+        public static void Shutdown()
+        {
+            try
+            {
+                if (_voice != IntPtr.Zero && _release != null) _release(_voice);
+            }
+            catch { }
+            _voice = IntPtr.Zero;
+            _speak = null;
+            _release = null;
+            HasProperties = false;
+            Rate = 0;
+            Volume = 0;
+            CleanupComOnFailure();
+        }
+    }
+}

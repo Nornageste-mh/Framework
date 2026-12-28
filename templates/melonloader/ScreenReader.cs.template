@@ -1,0 +1,74 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace NAMESPACE
+{
+    /// <summary>Optional Tolk backend; all native calls belong to SpeechQueue's owner thread.</summary>
+    public static class ScreenReader
+    {
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        private static extern void Tolk_Load();
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        private static extern void Tolk_Unload();
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool Tolk_IsLoaded();
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool Tolk_HasSpeech();
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool Tolk_HasBraille();
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode, ExactSpelling=true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool Tolk_Output(string text, [MarshalAs(UnmanagedType.I1)] bool interrupt);
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool Tolk_Silence();
+        [DllImport("Tolk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+        private static extern IntPtr Tolk_DetectScreenReader();
+
+        private static readonly object Gate = new object();
+        private static SpeechQueue _queue;
+        private static volatile bool _available;
+        private static bool _loadCalled;
+        /// <summary>Backend capability after initialization; actual audible output remains unverified.</summary>
+        public static bool IsAvailable { get { return _available; } }
+
+        /// <summary>Requires a documented, architecture-matched Tolk deployment; never call under loader lock.</summary>
+        public static void Initialize()
+        {
+            lock (Gate)
+            {
+                if (_queue != null && _queue.IsAlive) return;
+                _queue = new SpeechQueue(() =>
+                {
+                    Tolk_Load(); _loadCalled = true;
+                    _available = Tolk_IsLoaded() && (Tolk_HasSpeech() || Tolk_HasBraille());
+                    IntPtr name = Tolk_DetectScreenReader();
+                    DebugLogger.Warn("Tolk binding: " + (name == IntPtr.Zero ? "no backend" : Marshal.PtrToStringUni(name)));
+                    if (!_available) DebugLogger.Warn("Tolk has no usable output; verify deployment and active reader.");
+                }, (text,interrupt) =>
+                {
+                    if (!_available || !Tolk_Output(text,interrupt))
+                        DebugLogger.Warn("Tolk output rejected; do not retry automatically.");
+                }, () =>
+                {
+                    if (_available && !Tolk_Silence()) DebugLogger.Warn("Tolk stop rejected.");
+                }, () =>
+                {
+                    _available = false;
+                    if (_loadCalled) { Tolk_Unload(); _loadCalled = false; }
+                });
+            }
+        }
+        /// <summary>Submit player-triggered text with interruption by default.</summary>
+        public static void Say(string text, bool interrupt=true) { _queue?.Say(text,interrupt); }
+        /// <summary>FIFO dispatch with interrupt=false. Actual backend completion must be tested.</summary>
+        public static void SayQueued(string text) { Say(text,false); }
+        /// <summary>Clear pending application speech and request backend stop.</summary>
+        public static void Stop() { _queue?.Stop(); }
+        /// <summary>Finish cleanup on the backend owner thread.</summary>
+        public static void Shutdown() { _queue?.Shutdown(); }
+    }
+}

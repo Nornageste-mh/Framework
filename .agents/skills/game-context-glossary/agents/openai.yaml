@@ -1,0 +1,4 @@
+interface:
+  display_name: "游戏上下文证据术语库"
+  short_description: "记录人物物品与图像的身份依据，区分全局知识和当前剧情可知名称"
+  default_prompt: "请用 $game-context-glossary 为本游戏建立可追溯的实体资料，核对图像身份与当前上下文的命名边界。"

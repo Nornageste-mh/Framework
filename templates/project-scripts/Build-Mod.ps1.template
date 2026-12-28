@@ -1,0 +1,20 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    构建明确项目到项目内 release 目录，不部署、不安装 SDK。
+#>
+param([Parameter(Mandatory)][string]$ProjectFile,[Parameter(Mandatory)][string]$ReleaseDirectory)
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/FileSafety.ps1"
+$project=[IO.Path]::GetFullPath($ProjectFile)
+$projectRoot=[IO.Path]::GetDirectoryName($project)
+Assert-NoReparse $project
+$release=[IO.Path]::GetFullPath($ReleaseDirectory)
+if(-not $release.StartsWith($projectRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw '输出须为源码项目内独立目录。' }
+Assert-NoReparse $release
+[xml]$xml=Get-Content -LiteralPath $project -Raw -Encoding UTF8
+if($xml.SelectNodes('//Target[contains(@AfterTargets,"Build")]/Copy').Count){throw '项目包含构建后复制，请先改为显式部署。'}
+dotnet build $project --configuration Release --output $release
+if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+Write-Output '构建完成；仅构建证据，尚未部署或进行游戏内验证。'
+

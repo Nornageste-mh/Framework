@@ -1,0 +1,27 @@
+using MelonLoader;
+
+namespace NAMESPACE
+{
+    /// <summary>Optional persisted settings. Add an in-game menu only after its keys and input owner are verified.</summary>
+    public static class ModConfig
+    {
+        private static MelonPreferences_Entry<int> _verbosity;
+        private static MelonPreferences_Entry<bool> _announceEmptyStates;
+
+        /// <summary>Announcement detail level, from 0 to 2.</summary>
+        public static int Verbosity => _verbosity.Value;
+
+        /// <summary>Whether empty lists produce a localized announcement.</summary>
+        public static bool AnnounceEmptyStates => _announceEmptyStates.Value;
+
+        /// <summary>Initialize from Main.OnInitializeMelon after Loc.Initialize.</summary>
+        public static void Initialize()
+        {
+            var category = MelonPreferences.CreateCategory("MODNAME", Loc.Get("settings_title"));
+            _verbosity = category.CreateEntry("Verbosity", 1,
+                description: Loc.Get("settings_verbosity_description"));
+            _announceEmptyStates = category.CreateEntry("AnnounceEmptyStates", true,
+                description: Loc.Get("settings_empty_description"));
+        }
+    }
+}

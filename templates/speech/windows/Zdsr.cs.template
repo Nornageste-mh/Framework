@@ -1,0 +1,589 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace NAMESPACE
+{
+    /// <summary>
+    /// Optional direct ZDSRAPI adapter for the one speech owner thread.
+    /// Adapted from A11yFramework (MIT, Copyright (c) 2026 Nornageste-mh);
+    /// modified for this template: owner-thread contract, no timer retries and English diagnostics.
+    ///
+    /// All members must be called on the same thread that owns the native speech backend.
+    /// Availability is GetSpeakState() in {3,4}; Speak() returning 0 is not proof of audible output.
+    /// This file does not log or poll. Callers decide when an explicit Initialize retry is allowed.
+    /// </summary>
+    internal static class Zdsr
+    {
+        private const string X64Name = "ZDSRAPI_x64.dll";
+        private const string X86Name = "ZDSRAPI.dll";
+        private const uint LoadWithAlteredSearchPath = 0x8;
+
+        /// <summary>Last human-readable diagnostic; empty after a successful state check.</summary>
+        public static string LastError = "";
+        /// <summary>Full path of the loaded DLL; empty when not loaded.</summary>
+        public static string LoadedFrom = "";
+        /// <summary>Last raw GetSpeakState value; -1 before the first check.</summary>
+        public static int State = -1;
+        /// <summary>Last observed availability from GetSpeakState; not proof of audible output.</summary>
+        public static bool IsAvailable { get { return _available; } }
+        /// <summary>Whether a candidate DLL is currently loaded and resolved.</summary>
+        public static bool IsLoaded { get { return _lib != IntPtr.Zero; } }
+        /// <summary>Braille export is optional and was not validated on hardware here.</summary>
+        public static bool HasBrailleExport { get { return _braille != null; } }
+        /// <summary>Architecture-specific DLL file name that this process probes.</summary>
+        public static string DllName { get { return Environment.Is64BitProcess ? X64Name : X86Name; } }
+
+        private static IntPtr _lib = IntPtr.Zero;
+        private static bool _initOk;
+        private static bool _available;
+        private static List<string> _candidates;
+        private static int _candidateIndex;
+        private static InitTtsDelegate _initTts;
+        private static SpeakDelegate _speak;
+        private static GetStateDelegate _getState;
+        private static StopDelegate _stop;
+        private static BrailleDelegate _braille;
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int InitTtsDelegate(int type, [MarshalAs(UnmanagedType.LPWStr)] string channelName,
+                                             [MarshalAs(UnmanagedType.Bool)] bool keyDownInterrupt);
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int SpeakDelegate([MarshalAs(UnmanagedType.LPWStr)] string text,
+                                           [MarshalAs(UnmanagedType.Bool)] bool interrupt);
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int GetStateDelegate();
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate void StopDelegate();
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int BrailleDelegate([MarshalAs(UnmanagedType.LPWStr)] string text,
+                                             [MarshalAs(UnmanagedType.Bool)] bool flashMessage);
+
+        [DllImport("kernel32.dll", EntryPoint = "LoadLibraryExW", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr LoadLibraryExW(string fileName, IntPtr file, uint flags);
+
+        [DllImport("kernel32.dll", EntryPoint = "GetProcAddress", SetLastError = true, CharSet = CharSet.Ansi)]
+        private static extern IntPtr GetProcAddress(IntPtr module, string procName);
+
+        [DllImport("kernel32.dll", EntryPoint = "FreeLibrary", SetLastError = true)]
+        private static extern bool FreeLibrary(IntPtr module);
+
+        [DllImport("advapi32.dll", EntryPoint = "RegOpenKeyExW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int RegOpenKeyExW(IntPtr key, string subKey, int options, int desiredAccess, out IntPtr result);
+
+        [DllImport("advapi32.dll", EntryPoint = "RegEnumKeyExW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int RegEnumKeyExW(IntPtr key, int index, StringBuilder name, ref int nameLength,
+                                                IntPtr reserved, IntPtr nameClass, IntPtr classLength, IntPtr lastWriteTime);
+
+        [DllImport("advapi32.dll", EntryPoint = "RegQueryValueExW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int RegQueryValueExW(IntPtr key, string valueName, IntPtr reserved,
+                                                  out int valueType, byte[] data, ref int dataLength);
+
+        [DllImport("advapi32.dll", EntryPoint = "RegCloseKey", SetLastError = true)]
+        private static extern int RegCloseKey(IntPtr key);
+
+        private static readonly IntPtr HkeyLocalMachine = new IntPtr(unchecked((int)0x80000002));
+        private static readonly IntPtr HkeyCurrentUser = new IntPtr(unchecked((int)0x80000001));
+        private const string UninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        private const int KeyRead = 0x20019;
+        private const int KeyWow6464 = 0x0100;
+        private const int KeyWow6432 = 0x0200;
+        private const int RegSz = 1;
+
+        /// <summary>
+        /// Probe candidates, initialize the first matching API and check reader state.
+        /// Call only from a verified lifecycle/player-triggered point, never under a loader lock.
+        /// Failed DLL/init attempts are not retried by timers; call Initialize again only when
+        /// the project has an authorized trigger.
+        /// </summary>
+        public static bool Initialize()
+        {
+            if (_lib != IntPtr.Zero && _initOk)
+            {
+                _available = ReadState();
+                return _available;
+            }
+            if (_lib != IntPtr.Zero) ReleaseLibrary(true);
+
+            _available = false;
+            _initOk = false;
+            State = -1;
+            LastError = "";
+            LoadedFrom = "";
+            _candidates = BuildCandidates();
+            _candidateIndex = 0;
+            if (!LoadCandidateFrom(0))
+            {
+                _candidates = null;
+                return false;
+            }
+
+            int guard = 0;
+            while (true)
+            {
+                int rc;
+                try { rc = _initTts(0, null, false); }
+                catch (Exception ex)
+                {
+                    LastError = "InitTTS threw: " + ex.Message;
+                    string reason = LastError;
+                    ReleaseLibrary(true);
+                    LastError = reason;
+                    return false;
+                }
+
+                if (rc == 0)
+                {
+                    _initOk = true;
+                    break;
+                }
+
+                LastError = "InitTTS returned " + rc + (rc == 1 ? " (version mismatch)" : "");
+                if (rc != 1 || ++guard > 8)
+                {
+                    string reason = LastError;
+                    ReleaseLibrary(true);
+                    LastError = reason;
+                    return false;
+                }
+
+                string mismatch = LastError;
+                int next = _candidateIndex + 1;
+                ReleaseLibrary(false);
+                if (!LoadCandidateFrom(next))
+                {
+                    string loadError = LastError;
+                    _candidates = null;
+                    LastError = mismatch + "; " + loadError;
+                    return false;
+                }
+            }
+
+            _available = ReadState();
+            return _available;
+        }
+
+        private static bool LoadCandidateFrom(int startIndex)
+        {
+            if (_candidates == null)
+            {
+                LastError = "No ZDSR candidate directories.";
+                return false;
+            }
+
+            string name = DllName;
+            StringBuilder tried = new StringBuilder();
+            for (int i = Math.Max(0, startIndex); i < _candidates.Count; i++)
+            {
+                string path;
+                try { path = Path.GetFullPath(Path.Combine(_candidates[i], name)); }
+                catch { continue; }
+                if (!SafeExists(path)) continue;
+
+                IntPtr module = IntPtr.Zero;
+                try { module = LoadLibraryExW(path, IntPtr.Zero, LoadWithAlteredSearchPath); }
+                catch (Exception ex)
+                {
+                    tried.Append(path).Append(" (load threw: ").Append(ex.Message).Append("); ");
+                    continue;
+                }
+
+                if (module == IntPtr.Zero)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    tried.Append(path).Append(" (LoadLibrary error ").Append(error).Append("); ");
+                    continue;
+                }
+
+                string missing;
+                if (!Resolve(module, out missing))
+                {
+                    try { FreeLibrary(module); } catch { }
+                    tried.Append(path).Append(" (missing export ").Append(missing).Append("); ");
+                    continue;
+                }
+
+                _lib = module;
+                _candidateIndex = i;
+                LoadedFrom = path;
+                State = -1;
+                return true;
+            }
+
+            LastError = tried.Length > 0
+                ? "No usable " + name + " found; tried: " + tried
+                : "No " + name + " found in ZDSR install, plugin, or host directories.";
+            return false;
+        }
+
+        private static bool Resolve(IntPtr module, out string missing)
+        {
+            missing = "";
+            IntPtr p = GetProcAddress(module, "InitTTS");
+            if (p == IntPtr.Zero) { missing = "InitTTS"; return false; }
+            InitTtsDelegate init = (InitTtsDelegate)Marshal.GetDelegateForFunctionPointer(p, typeof(InitTtsDelegate));
+
+            p = GetProcAddress(module, "Speak");
+            if (p == IntPtr.Zero) { missing = "Speak"; return false; }
+            SpeakDelegate speak = (SpeakDelegate)Marshal.GetDelegateForFunctionPointer(p, typeof(SpeakDelegate));
+
+            p = GetProcAddress(module, "GetSpeakState");
+            if (p == IntPtr.Zero) { missing = "GetSpeakState"; return false; }
+            GetStateDelegate getState = (GetStateDelegate)Marshal.GetDelegateForFunctionPointer(p, typeof(GetStateDelegate));
+
+            p = GetProcAddress(module, "StopSpeak");
+            if (p == IntPtr.Zero) { missing = "StopSpeak"; return false; }
+            StopDelegate stop = (StopDelegate)Marshal.GetDelegateForFunctionPointer(p, typeof(StopDelegate));
+
+            p = GetProcAddress(module, "Braille");
+            BrailleDelegate braille = p != IntPtr.Zero
+                ? (BrailleDelegate)Marshal.GetDelegateForFunctionPointer(p, typeof(BrailleDelegate))
+                : null;
+
+            _initTts = init;
+            _speak = speak;
+            _getState = getState;
+            _stop = stop;
+            _braille = braille;
+            return true;
+        }
+
+        private static List<string> BuildCandidates()
+        {
+            List<string> list = new List<string>();
+            string pinned = null;
+            try { pinned = Environment.GetEnvironmentVariable("A11Y_ZDSR_DIR"); }
+            catch { }
+
+            if (!string.IsNullOrEmpty(pinned))
+            {
+                foreach (string one in pinned.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string trimmed = one.Trim().Trim('"');
+                    if (trimmed.Length > 0) list.Add(trimmed);
+                }
+                return Deduplicate(list);
+            }
+
+            foreach (string dir in RegistryInstallDirs()) list.Add(dir);
+            foreach (string programFiles in new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)
+            })
+            {
+                if (string.IsNullOrEmpty(programFiles)) continue;
+                list.Add(Path.Combine(programFiles, "zdsr", "zdsr"));
+                list.Add(Path.Combine(programFiles, "zdsr", "zdcloud"));
+            }
+
+            string self = SelfDir();
+            if (!string.IsNullOrEmpty(self)) list.Add(self);
+            string baseDir = null;
+            try { baseDir = AppDomain.CurrentDomain.BaseDirectory; }
+            catch { }
+            if (!string.IsNullOrEmpty(baseDir)) list.Add(baseDir);
+            return Deduplicate(list);
+        }
+
+        private static List<string> Deduplicate(List<string> candidates)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> unique = new List<string>();
+            foreach (string dir in candidates)
+            {
+                if (string.IsNullOrEmpty(dir)) continue;
+                string key;
+                try { key = Path.GetFullPath(dir).TrimEnd('\\', '/'); }
+                catch { continue; }
+                if (seen.Add(key)) unique.Add(dir);
+            }
+            return unique;
+        }
+
+        private static List<string> RegistryInstallDirs()
+        {
+            List<string> exact = new List<string>();
+            List<string> loose = new List<string>();
+            foreach (IntPtr hive in new[] { HkeyLocalMachine, HkeyCurrentUser })
+            {
+                foreach (int view in new[] { 0, KeyWow6464, KeyWow6432 })
+                {
+                    foreach (string name in RegSubKeyNames(hive, UninstallPath, KeyRead | view))
+                    {
+                        IntPtr item = RegOpenKey(hive, UninstallPath + "\\" + name, KeyRead | view);
+                        if (item == IntPtr.Zero) continue;
+                        try
+                        {
+                            string displayName = RegGetString(item, "DisplayName");
+                            if (string.IsNullOrEmpty(displayName)) continue;
+                            bool isProduct = displayName.IndexOf("ZDSR", StringComparison.OrdinalIgnoreCase) >= 0
+                                          || displayName.IndexOf("\u4E89\u6E21", StringComparison.Ordinal) >= 0;
+                            bool isLoose = displayName.IndexOf("zdsr", StringComparison.OrdinalIgnoreCase) >= 0;
+                            if (!isProduct && !isLoose) continue;
+                            string location = RegGetString(item, "InstallLocation");
+                            if (string.IsNullOrEmpty(location)) continue;
+                            string trimmed = location.Trim().TrimEnd('\\');
+                            if (isProduct) exact.Add(trimmed); else loose.Add(trimmed);
+                        }
+                        finally { try { RegCloseKey(item); } catch { } }
+                    }
+                }
+            }
+            exact.AddRange(loose);
+            return exact;
+        }
+
+        private static IntPtr RegOpenKey(IntPtr hive, string path, int access)
+        {
+            try
+            {
+                IntPtr key;
+                return RegOpenKeyExW(hive, path, 0, access, out key) == 0 ? key : IntPtr.Zero;
+            }
+            catch { return IntPtr.Zero; }
+        }
+
+        private static List<string> RegSubKeyNames(IntPtr hive, string path, int access)
+        {
+            List<string> names = new List<string>();
+            IntPtr key = RegOpenKey(hive, path, access);
+            if (key == IntPtr.Zero) return names;
+            try
+            {
+                StringBuilder buffer = new StringBuilder(512);
+                for (int i = 0; i < 4096; i++)
+                {
+                    buffer.Length = 0;
+                    int length = buffer.Capacity;
+                    if (RegEnumKeyExW(key, i, buffer, ref length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) != 0)
+                        break;
+                    names.Add(buffer.ToString());
+                }
+            }
+            catch { }
+            finally { try { RegCloseKey(key); } catch { } }
+            return names;
+        }
+
+        private static string RegGetString(IntPtr key, string name)
+        {
+            try
+            {
+                int type;
+                int size = 0;
+                if (RegQueryValueExW(key, name, IntPtr.Zero, out type, null, ref size) != 0) return null;
+                if (type != RegSz || size <= 0 || size > 8192) return null;
+                byte[] data = new byte[size];
+                if (RegQueryValueExW(key, name, IntPtr.Zero, out type, data, ref size) != 0) return null;
+                string value = Encoding.Unicode.GetString(data, 0, size);
+                int nul = value.IndexOf('\0');
+                return (nul >= 0 ? value.Substring(0, nul) : value).Trim();
+            }
+            catch { return null; }
+        }
+
+        private static string SelfDir()
+        {
+            try
+            {
+                Assembly assembly = Assembly.GetExecutingAssembly();
+                string location = assembly != null ? assembly.Location : null;
+                if (!string.IsNullOrEmpty(location))
+                {
+                    string directory = Path.GetDirectoryName(location);
+                    if (!string.IsNullOrEmpty(directory)) return directory;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static bool SafeExists(string path)
+        {
+            try { return File.Exists(path); }
+            catch { return false; }
+        }
+
+        private static bool ReadState()
+        {
+            if (_getState == null)
+            {
+                LastError = "GetSpeakState is not resolved.";
+                _available = false;
+                return false;
+            }
+
+            int state;
+            try { state = _getState(); }
+            catch (Exception ex)
+            {
+                State = -1;
+                LastError = "GetSpeakState threw: " + ex.Message;
+                _available = false;
+                return false;
+            }
+
+            State = state;
+            if (state == 3 || state == 4)
+            {
+                LastError = "";
+                _available = true;
+                return true;
+            }
+
+            _available = false;
+            LastError = DescribeState(state);
+            return false;
+        }
+
+        /// <summary>
+        /// Send text only after an explicit Initialize and a live GetSpeakState result.
+        /// Rechecks state on each request; a closed reader is not treated as available merely
+        /// because Speak() returns 0.
+        /// </summary>
+        public static bool Speak(string text, bool interrupt)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                LastError = "No text supplied.";
+                return false;
+            }
+            if (_lib == IntPtr.Zero || !_initOk || _speak == null)
+            {
+                LastError = "ZDSR is not initialized.";
+                return false;
+            }
+            if (!ReadState()) return false;
+
+            int rc;
+            try { rc = _speak(text, interrupt); }
+            catch (Exception ex)
+            {
+                LastError = "Speak threw: " + ex.Message;
+                _available = false;
+                return false;
+            }
+
+            if (rc == 0) return true;
+            LastError = DescribeSpeak(rc);
+            _available = false;
+            return false;
+        }
+
+        /// <summary>Request ZDSR StopSpeak; returns false if no library is loaded or the call fails.</summary>
+        public static bool Stop()
+        {
+            if (_lib == IntPtr.Zero || _stop == null)
+            {
+                LastError = "ZDSR is not loaded.";
+                return false;
+            }
+            try
+            {
+                _stop();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LastError = "StopSpeak threw: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Optional Braille export from newer ZDSRAPI builds. Not wired to speech or validated
+        /// with braille hardware. Return code 3 means no display connected.
+        /// </summary>
+        public static bool Braille(string text, bool flashMessage)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                LastError = "No braille text supplied.";
+                return false;
+            }
+            if (_lib == IntPtr.Zero || _braille == null)
+            {
+                LastError = "Braille export is not available.";
+                return false;
+            }
+            try
+            {
+                int rc = _braille(text, flashMessage);
+                if (rc == 0) return true;
+                LastError = "Braille returned " + rc + ".";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                LastError = "Braille threw: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>Release the DLL and delegate state on the speech owner thread.</summary>
+        public static void Shutdown()
+        {
+            ReleaseLibrary(true);
+            LoadedFrom = "";
+            State = -1;
+            _available = false;
+            _initOk = false;
+        }
+
+        private static void ReleaseLibrary(bool clearCandidates)
+        {
+            if (_lib != IntPtr.Zero)
+            {
+                try { FreeLibrary(_lib); } catch { }
+            }
+            _lib = IntPtr.Zero;
+            _initTts = null;
+            _speak = null;
+            _getState = null;
+            _stop = null;
+            _braille = null;
+            _initOk = false;
+            _available = false;
+            _candidateIndex = 0;
+            LoadedFrom = "";
+            State = -1;
+            if (clearCandidates) _candidates = null;
+        }
+
+        /// <summary>Translate GetSpeakState codes for diagnostics.</summary>
+        public static string DescribeState(int state)
+        {
+            switch (state)
+            {
+                case 1: return "Version mismatch between ZDSRAPI and the running ZDSR.";
+                case 2: return "ZDSR is not running or is not licensed for the API (state 2).";
+                case 3: return "ZDSR is speaking (available).";
+                case 4: return "ZDSR is idle (available).";
+                case 8: return "ZDSR command was not delivered (state 8).";
+                case 9: return "ZDSR independent channel is not ready (state 9).";
+                default: return "ZDSR returned unknown state " + state + ".";
+            }
+        }
+
+        /// <summary>Translate Speak return codes for diagnostics.</summary>
+        public static string DescribeSpeak(int code)
+        {
+            switch (code)
+            {
+                case 1: return "Speak returned 1: version mismatch.";
+                case 2: return "Speak returned 2: ZDSR is not running or not licensed.";
+                case 8: return "Speak returned 8: command was not delivered.";
+                case 9: return "Speak returned 9: independent channel is not ready.";
+                default: return "Speak returned unknown code " + code + ".";
+            }
+        }
+    }
+}

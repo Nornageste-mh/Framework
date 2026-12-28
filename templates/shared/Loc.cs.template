@@ -1,0 +1,71 @@
+using System;
+using System.Collections.Generic;
+
+namespace NAMESPACE
+{
+    /// <summary>Only mod-owned messages belong here. Game text comes from the game.</summary>
+    public static class Loc
+    {
+        private static readonly Dictionary<string,string> Chinese = new Dictionary<string,string>();
+        private static readonly Dictionary<string,string> English = new Dictionary<string,string>();
+        private static bool _initialized;
+        private static string _language = "zh-CN";
+
+        /// <summary>Initialize mod resources and refresh the verified language setting.</summary>
+        public static void Initialize()
+        {
+            if (!_initialized) { InitializeStrings(); _initialized = true; }
+            RefreshLanguage();
+        }
+        /// <summary>Use the documented fallback when the game language is unknown.</summary>
+        public static void RefreshLanguage()
+        {
+            // TODO: replace with the verified game setting; null means unknown, not Chinese game language.
+            string actual = GetGameLanguage();
+            _language = actual != null && actual.StartsWith("en", StringComparison.OrdinalIgnoreCase)
+                ? "en" : "zh-CN";
+            if (actual == null) DebugLogger.Warn("Game language unknown; using the documented Chinese mod fallback.");
+        }
+        private static string GetGameLanguage() { return null; }
+        /// <summary>Resolve a mod-owned message; missing keys produce localized feedback.</summary>
+        public static string Get(string key)
+        {
+            if (!_initialized) Initialize();
+            Dictionary<string,string> current = _language == "en" ? English : Chinese;
+            string value;
+            if (key != null && current.TryGetValue(key,out value)) return value;
+            if (key != null && Chinese.TryGetValue(key,out value)) return value;
+            DebugLogger.Warn("Missing mod localization key: " + key);
+            return current["item_text_unavailable"];
+        }
+        /// <summary>Format a message and report invalid arguments without reading internal keys.</summary>
+        public static string Get(string key, params object[] args)
+        {
+            try { return string.Format(Get(key),args); }
+            catch (ArgumentException)
+            {
+                DebugLogger.Warn("Invalid localization arguments: " + key);
+                return Get("item_text_unavailable");
+            }
+            catch (FormatException)
+            {
+                DebugLogger.Warn("Invalid localization format: " + key);
+                return Get("item_text_unavailable");
+            }
+        }
+        private static void Add(string key,string chinese,string english)
+        {
+            Chinese[key] = chinese; English[key] = english;
+        }
+        private static void InitializeStrings()
+        {
+            Add("mod_loaded","[模组名] 已加载。","[Mod name] loaded.");
+            Add("item_text_unavailable","文本暂不可用。","Text currently unavailable.");
+            Add("inventory_empty","物品栏为空。","Inventory empty.");
+            Add("settings_title","[模组名] 设置","[Mod name] settings");
+            Add("settings_verbosity_description","播报详细程度：0 简洁，1 普通，2 详细","Announcement detail: 0 minimal, 1 normal, 2 verbose");
+            Add("settings_empty_description","播报空列表","Announce empty lists");
+            Add("help_title","帮助","Help");
+        }
+    }
+}

@@ -1,0 +1,38 @@
+using BepInEx;
+using UnityEngine.SceneManagement;
+
+namespace NAMESPACE
+{
+    /// <summary>Initializes shared services and forwards verified game lifecycle events.</summary>
+    [BepInPlugin("com.AUTHOR.MODNAME", "MODNAME", "1.0.0")]
+    public class Main : BaseUnityPlugin
+    {
+        public static bool DebugMode { get; set; }
+        public static BepInEx.Logging.ManualLogSource Log { get; private set; }
+
+        private void Awake()
+        {
+            Log = Logger;
+            Loc.Initialize();
+            ScreenReader.Initialize();
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            ScreenReader.Say(Loc.Get("mod_loaded"));
+            // Register feature modules here; access game objects only after proven readiness.
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            DebugLogger.LogState($"Scene loaded: {scene.name}");
+            // Clear screen-specific state and forward this event to active modules.
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            ScreenReader.Shutdown();
+        }
+
+        // Add Update only for verified input-edge routing when no suitable game event exists.
+        // Check docs/reverse-engineering/native-input.md before binding any key.
+    }
+}

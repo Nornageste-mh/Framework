@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+
+namespace NAMESPACE
+{
+    /// <summary>
+    /// Optional single owner for player-replayable text. Not thread-safe: call it from one
+    /// thread, normally the game/UI event thread. The speak callback must route through the
+    /// project's single speech owner/queue, not call a native backend directly.
+    /// Adapted from A11yFramework Repeat (MIT, Copyright (c) 2026 Nornageste-mh);
+    /// simplified to a delegate-based buffer for this template.
+    ///
+    /// Rules:
+    /// 1. Every permanent line the player may want to hear again, including voiced or skipped
+    ///    lines, must enter the history through Say or Note.
+    /// 2. Temporary priority content (choice lists) is added with Push and removed with a
+    ///    matching Drop tag; it is not appended to permanent history. A late Drop must not
+    ///    remove newer priority content.
+    /// 3. Again replays with interrupt=true and bypasses application deduplication. It still
+    ///    goes through the configured speech queue when the supplied callback routes there.
+    /// </summary>
+    internal sealed class ReplayBuffer
+    {
+        private readonly Action<string, bool> _speak;
+        private readonly string _emptyMessage;
+        private readonly int _maxHistory;
+        private readonly List<string> _history = new List<string>();
+        private string _priority = "";
+        private string _priorityTag = "";
+
+        /// <summary>Create a buffer that sends text through the supplied speech callback.</summary>
+        /// <param name="speak">Speech callback; normally the project's single speech entry, which routes to the owner queue.</param>
+        /// <param name="emptyMessage">Localized message for Again on an empty buffer; null stays silent.</param>
+        /// <param name="maxHistory">Number of real lines retained; must be at least one.</param>
+        public ReplayBuffer(Action<string, bool> speak, string emptyMessage = null, int maxHistory = 4)
+        {
+            if (speak == null) throw new ArgumentNullException("speak");
+            if (maxHistory < 1) throw new ArgumentOutOfRangeException("maxHistory");
+            _speak = speak;
+            _emptyMessage = emptyMessage;
+            _maxHistory = maxHistory;
+        }
+
+        /// <summary>Text that Again would speak now: temporary priority first, otherwise latest line.</summary>
+        public string Current
+        {
+            get
+            {
+                if (_priority.Length > 0) return _priority;
+                return _history.Count > 0 ? _history[_history.Count - 1] : "";
+            }
+        }
+
+        /// <summary>Whether a temporary Push entry is currently active.</summary>
+        public bool HasPriority { get { return _priority.Length > 0; } }
+
+        /// <summary>Note text and speak it; all ordinary player-visible speech should route here.</summary>
+        public void Say(string text, bool interrupt = true)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            Note(text);
+            _speak(text, interrupt);
+        }
+
+        /// <summary>Store text without speaking it, e.g. voiced or fast-skipped lines.</summary>
+        public void Note(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (_history.Count > 0 && _history[_history.Count - 1] == text) return;
+            _history.Add(text);
+            while (_history.Count > _maxHistory) _history.RemoveAt(0);
+        }
+
+        /// <summary>
+        /// Add temporary priority text and speak it once. It is kept separate from ordinary
+        /// history, so Drop returns Again to the last permanent line instead of replaying an
+        /// expired option list. Pair with Drop using the same tag. If existing code also speaks
+        /// the same text after Push, remove that duplicate call or use Note instead.
+        /// </summary>
+        public void Push(string text, string tag, bool interrupt = true)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            _priority = text;
+            _priorityTag = tag ?? "";
+            _speak(text, interrupt);
+        }
+
+        /// <summary>Remove the priority entry when its tag matches; empty tag removes any entry.</summary>
+        public void Drop(string tag)
+        {
+            if (_priority.Length == 0) return;
+            if (!string.IsNullOrEmpty(tag) && _priorityTag != tag) return;
+            _priority = "";
+            _priorityTag = "";
+        }
+
+        /// <summary>Replay current content immediately with interrupt; returns false on an empty buffer.</summary>
+        public bool Again()
+        {
+            string text = Current;
+            if (string.IsNullOrEmpty(text))
+            {
+                if (!string.IsNullOrEmpty(_emptyMessage)) _speak(_emptyMessage, true);
+                return false;
+            }
+            _speak(text, true);
+            return true;
+        }
+
+        /// <summary>Clear real and temporary content on page close, load, or module teardown.</summary>
+        public void Clear()
+        {
+            _history.Clear();
+            _priority = "";
+            _priorityTag = "";
+        }
+    }
+}

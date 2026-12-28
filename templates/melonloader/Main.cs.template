@@ -1,0 +1,35 @@
+using MelonLoader;
+
+[assembly: MelonInfo(typeof(NAMESPACE.Main), "MODNAME", "1.0.0", "AUTHOR")]
+[assembly: MelonGame("COMPANY", "GAME_NAME")]
+
+namespace NAMESPACE
+{
+    /// <summary>Initializes shared services and forwards verified game lifecycle events.</summary>
+    public class Main : MelonMod
+    {
+        public static bool DebugMode { get; set; }
+
+        public override void OnInitializeMelon()
+        {
+            Loc.Initialize();
+            ScreenReader.Initialize();
+            ScreenReader.Say(Loc.Get("mod_loaded"));
+            // Register feature modules here; access game objects only after proven readiness.
+        }
+
+        public override void OnSceneWasLoaded(int buildIndex, string sceneName)
+        {
+            DebugLogger.LogState($"Scene loaded: {sceneName}");
+            // Clear screen-specific state and forward this event to active modules.
+        }
+
+        public override void OnApplicationQuit()
+        {
+            ScreenReader.Shutdown();
+        }
+
+        // Add OnUpdate only for verified input-edge routing when no suitable game event exists.
+        // Check docs/reverse-engineering/native-input.md before binding any key.
+    }
+}

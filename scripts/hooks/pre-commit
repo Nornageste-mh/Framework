@@ -1,0 +1,3 @@
+#!/bin/sh
+# 使用 PowerShell 7 检查 Git 暂存区，支持空格与中文路径。
+exec pwsh -NoProfile -File "$(dirname "$0")/Test-StagedGameCode.ps1"

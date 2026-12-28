@@ -1,0 +1,130 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace NAMESPACE
+{
+    /// <summary>
+    /// Optional direct NVDA Controller Client adapter for the speech owner thread.
+    /// Adapted from A11yFramework (MIT, Copyright (c) 2026 Nornageste-mh);
+    /// modified for this template: standalone diagnostics, explicit readiness and no Unity timer.
+    ///
+    /// Tolk often supplies its own NVDA client; do not deploy duplicate copies. The controller
+    /// client binary carries its own license and source-offer requirements. DllImport cannot
+    /// unload the native library, so Shutdown only clears adapter state.
+    /// </summary>
+    internal static class Nvda
+    {
+        private const string Dll = "nvdaControllerClient.dll";
+
+        [DllImport(Dll, CharSet = CharSet.Unicode)]
+        private static extern int nvdaController_testIfRunning();
+
+        [DllImport(Dll, CharSet = CharSet.Unicode)]
+        private static extern int nvdaController_speakText(string text);
+
+        [DllImport(Dll)]
+        private static extern int nvdaController_cancelSpeech();
+
+        private static bool _loaded;
+        private static bool _available;
+
+        /// <summary>Last diagnostic; empty after a successful call/check.</summary>
+        public static string LastError = "";
+        /// <summary>NVDA was running when last checked.</summary>
+        public static bool IsAvailable { get { return _available; } }
+        /// <summary>Adapter is active; native DllImport library itself remains process-loaded.</summary>
+        public static bool IsLoaded { get { return _loaded; } }
+
+        /// <summary>
+        /// Load the client and ask whether NVDA is running. Call when NVDA may be ready, not on
+        /// a timer. If NVDA starts later, call Initialize again on an authorized trigger.
+        /// </summary>
+        public static bool Initialize()
+        {
+            try
+            {
+                int rc = nvdaController_testIfRunning();
+                _loaded = true;
+                if (rc == 0)
+                {
+                    _available = true;
+                    LastError = "";
+                    return true;
+                }
+                _available = false;
+                LastError = "NVDA is not running (error " + rc + ").";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _loaded = false;
+                _available = false;
+                LastError = "NVDA client is unavailable: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>Speak text; interrupt cancels current NVDA speech first.</summary>
+        public static bool Speak(string text, bool interrupt)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                LastError = "No text supplied.";
+                return false;
+            }
+            if (!_loaded || !_available)
+            {
+                LastError = "NVDA is not initialized or not running.";
+                return false;
+            }
+
+            try
+            {
+                if (interrupt) nvdaController_cancelSpeech();
+                int rc = nvdaController_speakText(text);
+                if (rc == 0) return true;
+                _available = false;
+                LastError = "nvdaController_speakText returned " + rc + ".";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _loaded = false;
+                _available = false;
+                LastError = "NVDA Speak failed: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>Cancel NVDA speech when the adapter is active.</summary>
+        public static bool Stop()
+        {
+            if (!_loaded)
+            {
+                LastError = "NVDA is not initialized.";
+                return false;
+            }
+            try
+            {
+                int rc = nvdaController_cancelSpeech();
+                if (rc == 0) return true;
+                LastError = "nvdaController_cancelSpeech returned " + rc + ".";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _loaded = false;
+                _available = false;
+                LastError = "NVDA stop failed: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>Clear adapter state; DllImport keeps the native library loaded.</summary>
+        public static void Shutdown()
+        {
+            _loaded = false;
+            _available = false;
+        }
+    }
+}

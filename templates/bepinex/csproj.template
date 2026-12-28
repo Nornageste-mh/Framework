@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Select the exact loader and game runtime; LangVersion does not add runtime APIs. -->
+    <TargetFramework>TARGET_FRAMEWORK</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>MODNAME</AssemblyName>
+    <RootNamespace>NAMESPACE</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="reverse\**;decompiled\**;templates\**;.agents\**;scripts\checks\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="BepInEx"><HintPath>GAME_DIRECTORY\BepInEx\core\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>GAME_DIRECTORY\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <!-- Mono only. Remove absent assemblies and add only references proven necessary for the feature. -->
+  <ItemGroup>
+    <Reference Include="UnityEngine"><HintPath>GAME_DIRECTORY\GAME_DATA_DIRECTORY\Managed\UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>GAME_DIRECTORY\GAME_DATA_DIRECTORY\Managed\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>GAME_DIRECTORY\GAME_DATA_DIRECTORY\Managed\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <!-- Build output stays in the project. Deployment is a separate explicit script. -->
+</Project>

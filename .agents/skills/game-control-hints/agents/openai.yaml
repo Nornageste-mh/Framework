@@ -1,0 +1,4 @@
+interface:
+  display_name: "游戏原生按键与图标提示"
+  short_description: "读取当前页面真实键帽与功能文字，核对动作来源并避免重复操作提示"
+  default_prompt: "请用 $game-control-hints 适配当前页面的原生按键图标，核对真实动作并统一自动朗读、重听与界面帮助。"

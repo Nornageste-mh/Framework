@@ -1,0 +1,73 @@
+using System;
+
+namespace NAMESPACE
+{
+    /// <summary>Reads one verified page. Selection does not activate a game action.</summary>
+    public sealed class FEATURENAMEHandler
+    {
+        /// <summary>Current page and stable data identity with fresh player-visible text.</summary>
+        public sealed class Selection
+        {
+            /// <summary>Verified page identity, scoped to the current page lifetime.</summary>
+            public string PageId;
+            /// <summary>Stable item identity; never a transient display index.</summary>
+            public string ItemId;
+            /// <summary>Current game-owned text, not an internal name or cached fallback.</summary>
+            public string Text;
+        }
+
+        private readonly Func<Selection> _readCurrent;
+        private bool _active, _unavailableSpoken;
+        private string _lastPage, _lastItem, _lastText;
+
+        /// <summary>The callback must read the current game data on the permitted engine thread.</summary>
+        public FEATURENAMEHandler(Func<Selection> readCurrent)
+        {
+            _readCurrent = readCurrent ?? throw new ArgumentNullException(nameof(readCurrent));
+        }
+
+        /// <summary>Activate the page and read its current selection.</summary>
+        public void OnOpen() { _active = true; Reset(); Announce(false); }
+        /// <summary>Deactivate and discard all page-specific state.</summary>
+        public void OnClose() { _active = false; Reset(); }
+        /// <summary>Read the authoritative selection after a verified focus event.</summary>
+        public void OnSelectionChanged() { Announce(false); }
+        /// <summary>Read current values without activating a game action.</summary>
+        public void OnCurrentStateChanged() { Announce(false); }
+        /// <summary>Explicitly re-read current data even when its identity is unchanged.</summary>
+        public void RepeatCurrent() { Announce(true); }
+
+        private void Reset()
+        {
+            _lastPage = _lastItem = _lastText = null;
+            _unavailableSpoken = false;
+        }
+
+        private void Announce(bool force)
+        {
+            if (!_active) return;
+            Selection current;
+            try { current = _readCurrent(); }
+            catch (Exception ex)
+            {
+                DebugLogger.Warn("FEATURENAME current data read failed: " + ex);
+                OnClose();
+                ScreenReader.Say(Loc.Get("item_text_unavailable"));
+                return;
+            }
+            if (current == null || string.IsNullOrWhiteSpace(current.PageId) ||
+                string.IsNullOrWhiteSpace(current.ItemId) || string.IsNullOrWhiteSpace(current.Text))
+            {
+                _lastPage = _lastItem = _lastText = null; // Never retain a fallback.
+                if (!_unavailableSpoken || force) ScreenReader.Say(Loc.Get("item_text_unavailable"));
+                _unavailableSpoken = true;
+                return;
+            }
+            _unavailableSpoken = false;
+            if (!force && current.PageId == _lastPage && current.ItemId == _lastItem &&
+                current.Text == _lastText) return;
+            _lastPage = current.PageId; _lastItem = current.ItemId; _lastText = current.Text;
+            ScreenReader.Say(current.Text);
+        }
+    }
+}
