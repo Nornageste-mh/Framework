@@ -304,9 +304,22 @@ try {
     Refused (Run-Script $guard @() $repo) '暂存坏内容与工作区干净内容'
     Good (Run-Process $gitExecutable @('add','--','中文 空格.cs') $repo) '更新暂存内容'
     Good (Run-Script $guard @() $repo) '正常中文空格源码'
-    Text-File (Join-Path $repo 'reverse/private.cs') 'class Private {}'
-    Good (Run-Process $gitExecutable @('add','--','reverse/private.cs') $repo) '暂存私有目录'
-    Refused (Run-Script $guard @() $repo) '逆向目录'
+    Text-File (Join-Path $repo '模块/reverse/private.cs') 'class Private {}'
+    Good (Run-Process $gitExecutable @('add','--','模块/reverse/private.cs') $repo) '暂存嵌套私有目录'
+    Refused (Run-Script $guard @() $repo) '嵌套逆向目录'
+    Text-File (Join-Path $repo 'runtime-logs/run.log') 'diagnostic'
+    Good (Run-Process $gitExecutable @('add','--','runtime-logs/run.log') $repo) '暂存诊断日志'
+    Refused (Run-Script $guard @() $repo) '运行诊断目录'
+    Text-File (Join-Path $repo 'tmp_commit_msg.txt') 'commit message'
+    Good (Run-Process $gitExecutable @('add','--','tmp_commit_msg.txt') $repo) '暂存临时提交信息'
+    Refused (Run-Script $guard @() $repo) '仓库内临时提交信息文件'
+    Text-File (Join-Path $repo '发布/样例.zip') 'archive'
+    Good (Run-Process $gitExecutable @('add','--','发布/样例.zip') $repo) '暂存二进制归档'
+    Refused (Run-Script $guard @() $repo) '二进制或归档扩展名'
+    foreach($removePath in @('模块/reverse/private.cs','runtime-logs/run.log','tmp_commit_msg.txt','发布/样例.zip')){
+        Good (Run-Process $gitExecutable @('rm','--cached','-f','--quiet','--',$removePath) $repo) ('清理暂存令牌 '+$removePath)
+    }
+    Good (Run-Script $guard @() $repo) '清理后正常源码'
     $installer=Join-Path $root 'scripts/Install-GitHooks.ps1'
     $sharedHooks=Join-Path $fixture '共享 hooks'
     Text-File (Join-Path $sharedHooks 'pre-commit') '# shared owner'
@@ -462,15 +475,19 @@ namespace $winNs
 
     $docChecks=[ordered]@{
         'docs/interaction-form-guide.zh-CN.md'=@('A：游戏已有完整键盘控制','B：有键盘控制但不完整','C：没有完整键盘控制或没有可复用控件模型','可见无障碍面板技能','等待玩家决策','反模式自查')
-        'docs/practice-lessons-unity.zh-CN.md'=@('UI Toolkit','Harmony','定时重扫')
-        'docs/practice-lessons-cross-engine.zh-CN.md'=@('DirectInput','脚本型引擎','双进程')
+        'docs/practice-lessons-unity.zh-CN.md'=@('UI Toolkit','Harmony','定时重扫','Input System','sendNavigationEvents','全等比较','CanvasGroup','大小写')
+        'docs/practice-lessons-cross-engine.zh-CN.md'=@('DirectInput','脚本型引擎','双进程','全角标点','只写差异')
         'docs/collaboration-guide.zh-CN.md'=@('不可外包事项','审计和修改分开','不把没测写成已验证')
+        'docs/il2cpp-reverse-engineering-guide.zh-CN.md'=@('TryCast','Il2CppStructArray','BasePlugin.Load','显式列出')
+        'docs/distribution-guide.md'=@('第三方组件与声明样板','归档工具返回成功')
+        'docs/git-github-guide.md'=@('git check-ignore','临时提交文件')
         'templates/shared/interaction-form-check.md.template'=@('结论与范围','反模式自查','遗留缺陷')
         'templates/shared/feasibility.md.template'=@('公开资料与测试便捷通道','最贵的三处','交互形态判定')
         'templates/shared/test-questionnaire.md.template'=@('关闭模组时游戏保持原样','尚未实机复测','证据等级')
-        'templates/player-docs/README.zh-CN.md'=@('只写当前版本验证过','安装说明样板')
+        'templates/player-docs/README.zh-CN.md'=@('只写当前版本验证过','安装说明样板','第三方组件与声明样板')
         'templates/player-docs/install-guide.zh-CN.md.template'=@('不是游戏官方补丁','卸载与恢复原状','未验证')
         'templates/player-docs/faq.zh-CN.md.template'=@('版本无效','限时选择','不要公开发布')
+        'templates/player-docs/third-party-notices.md.template'=@('非官方声明','第三方组件清单','玩家自备组件','构建、分析与测试工具','不是法律意见','Copyright (c) 2026 Nornageste-mh')
     }
     foreach($relative in $docChecks.Keys){
         $docPath=Join-Path $root $relative

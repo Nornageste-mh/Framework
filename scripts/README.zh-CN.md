@@ -41,7 +41,7 @@ Get-MelonLoaderInfo 提取指定日志最后出现的关键值及时间戳。旧
 pwsh -NoProfile -File ./scripts/Install-GitHooks.ps1
 ```
 
-仅在需要安装的项目目录执行，按 Git 的 hooks 路径兼容工作树；拒绝覆盖不同的已有钩子或辅助脚本。已有 core.hooksPath 时停止自动安装，保留可能共用的入口，由所有者手动合并。pre-commit 调用 PowerShell 检查**暂存区内容**，阻止 reverse／decompiled 路径与识别到的反编译 C# 头部；这是一项辅助检查，不能代替提交前人工核对。
+仅在需要安装的项目目录执行，按 Git 的 hooks 路径兼容工作树；拒绝覆盖不同的已有钩子或辅助脚本。已有 core.hooksPath 时停止自动安装，保留可能共用的入口，由所有者手动合并。pre-commit 调用 PowerShell 检查**暂存区内容**，阻止 reverse／decompiled／runtime-logs／extracted-game-assets 路径、识别到的反编译 C# 头部、仓库内临时提交信息文件以及二进制／归档／运行转储扩展名；这是一项辅助检查，不能代替提交前人工核对。
 
 ## 构建、部署与恢复
 

@@ -31,6 +31,6 @@ shared/project_status.md.template是精简总入口，shared/module.md.template�
 - [shared/feasibility.md.template](shared/feasibility.md.template)：调查阶段产物，记录公开资料、测试便捷通道、真实文本来源、最贵三处、范围、复现与未验证项；配合[调查技能](../skills/game-recon/SKILL.md)使用。
 - [shared/interaction-form-check.md.template](shared/interaction-form-check.md.template)：界面实现前必须完成的 A／B／C 判定、逐界面键盘能力与原生入口、反模式自查、玩家验收和遗留缺陷；依据见[交互形态指南](../docs/interaction-form-guide.zh-CN.md)。
 - [shared/test-questionnaire.md.template](shared/test-questionnaire.md.template)：玩家验收问卷，覆盖安装恢复、交互形态、文本语音、选项重读、其他功能、关闭模组回归、稳定性和反馈附件；未测项不得写成通过。
-- [player-docs/README.zh-CN.md](player-docs/README.zh-CN.md) 及[安装说明样板](player-docs/install-guide.zh-CN.md.template)、[常见问题样板](player-docs/faq.zh-CN.md.template)：发行包面向玩家的说明骨架，只填写当前已验证版本、读屏器、语言、按键和限制，日志含游戏原文时提醒私下发送。
+- [player-docs/README.zh-CN.md](player-docs/README.zh-CN.md) 及[安装说明样板](player-docs/install-guide.zh-CN.md.template)、[常见问题样板](player-docs/faq.zh-CN.md.template)、[第三方组件与声明样板](player-docs/third-party-notices.md.template)：发行包面向玩家的说明骨架，只填写当前已验证版本、读屏器、语言、按键和限制，日志含游戏原文时提醒私下发送，并按实际依赖列出第三方许可与来源。
 
 这些样板与[发布指南](../docs/distribution-guide.md)、[部署清单](../docs/deployment-manifest.zh-CN.md)及[主规范](../docs/project-rules.zh-CN.md)一起使用；不预填具体游戏、后端或未经验证的快捷键。

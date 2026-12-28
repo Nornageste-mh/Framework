@@ -15,8 +15,11 @@
 - **SAPI5 直连样板**：保留不依赖 Mono COM 延迟绑定的做法，通过 `CoCreateInstance`、`ISpVoice` vtable 槽位和 `SPF_ASYNC`／`SPF_PURGEBEFORESPEAK` 调用系统语音，并明确它不等于玩家读屏器语音。
 - **NVDA 直连样板**：保留控制器客户端的运行探测、朗读和停止，补入不得与 Tolk 重复部署同名客户端的边界说明。
 - **玩家重读缓冲区**：保留“所有玩家可能想重听的内容都进入缓冲、临时选项用成对 `Push`／`Drop` 且标签不匹配时不撤掉新内容、重读绕过业务去重并直接打断”的规则，改为可选、通过回调输出的 `ReplayBuffer`。适配时把 `Push` 的临时内容与普通历史分开：旧 `Repeat.Push` 同时写入历史，`Drop` 后仍可能重读已关闭的选项；新样板修正为 `Drop` 后回到上一句普通台词。
-- **发布核对经验**：在发布指南补入加载器版本号必须合法且与项目文件／标签／压缩包一致、不要留下无说明孤儿标签、PowerShell 5.1 `Compress-Archive` 可能生成反斜杠路径因而需要核对压缩包条目等要点；没有移植旧自动发布脚本。
+- **发布核对经验**：在发布指南补入加载器版本号必须合法且与项目文件／标签／压缩包一致、不要留下无说明孤儿标签、PowerShell 5.1 `Compress-Archive` 可能生成反斜杠路径因而需要核对压缩包条目等要点；另补归档工具假成功时核对非零产物与条目下限，没有移植旧自动发布脚本。
 - **Unity 热键与输入经验**：在 Unity 专有规则补入纯数字 `KeyCode` 解析陷阱、符号键显式映射、未写修饰键时不匹配额外按住的修饰键、合成输入重复按下沿的闩锁，以及全机键状态读取只在确实无法获得焦点且有证据和范围授权时采用。
+- **提交前暂存检查**：在模板的 `Test-StagedGameCode.ps1` 补入旧检查中的临时提交信息文件名、二进制／归档／运行转储扩展名、嵌套私有目录和运行诊断目录拦截；继续直接读取 Git 暂存区内容而不读未暂存工作区。没有移植旧仓库的默认模式键具体检查，也不要求全仓库 `.ps1` 都带 BOM；模板默认 PowerShell 7，旧 PowerShell 5.1 编码与续行陷阱只写入兼容说明。
+- **第三方组件与声明**：新增发行包可用的第三方组件与声明样板，吸收旧 `NOTICE.md` 与 `docs/licenses.md` 中“自有许可与第三方许可分开、按当前包实际组件逐项列版本／许可／权利人／来源／许可文本／修改说明、随包与玩家自备分开、不随包工具与游戏内容单列、非官方声明与风险提示”的结构；不复制旧仓库具体组件表、游戏名称、第三方许可全文或 `licenses/` 内容目录，也不把模板当法律意见。
+- **旧陷阱清单补遗**：把旧流水线中模板仍缺的 IL2CPP 包装对象不能用 `is`／`as` 判派生类型、原生回填数组需用 IL2CPP 数组类型、按类型而非猜对象名查找、`BasePlugin.Load` 与 Mono 入口区别、代理显式引用非通配与运行时配对写入 IL2CPP 指南；把 Input System 唯一启用时旧 `Input.GetKey*` 静默失效、`EventSystem.sendNavigationEvents` 逐作判定、隐藏界面树的返回路径、失活子树标签与占位串、世界坐标与屏幕像素、忽略大小写键重复、`NameAlias` 静态初始化异常、有界心跳诊断、探针只记形状与阴性结果、自动合成输入只作经授权验证辅助、用户覆盖表只写差异、PowerShell 5.1 注释末尾全角标点被当续行符等写入 Unity／跨引擎实践摘编和 Git 指南。
 
 ## 文档搬入：只取模板缺少或更完整的部分
 
@@ -40,7 +43,7 @@
 - 旧 `Repeat` 直接绕过应用队列调用原生语音的方式没有照搬。`ReplayBuffer` 保留重读的打断和绕过业务去重语义，但输出回调通常接到 `ScreenReader.Say`／`SpeechQueue`，不绕开模板的语音所有者线程。
 - 旧 `GlobalKeys` 的默认全机键状态读取和逐帧热键检查没有带入；只保留经证据与授权后才可讨论的边界提示。
 - 旧自动部署、构建后复制、自动生成整个项目、静态 `lint_repeat` 脚本和 ZDSR 桩自测没有直接复制。模板已有自己的构建／部署分离、文件清单和离线整合检查；旧脚本中的检查思路只提炼为与模板一致的规则。
-- 旧仓库 `templates/game` 等游戏专用样板、探针脚本、辅助生成器和说明文档全文没有纳入；它们绑定旧框架命名与具体游戏环境，不能覆盖模板的通用文档结构。
+- 旧仓库 `templates/game` 等游戏专用样板、`templates/probe` 与 `probe/` 下的游戏专用探针和自动运行／截图脚本没有纳入；这些文件绑定旧框架类型、固定等待、自动启动、真实按键注入和具体游戏环境，只把“探针默认只记结构／长度、原文证据留在私密位置、保留阴性结果”的方法提炼为文档。旧的自动发布、压缩和生成脚本仍不纳入；其可通用的暂存、版本、归档路径和产物检查已分别进入暂存守卫、发布指南和实践摘编。旧 `licenses/` 下的第三方许可全文与作品通知范例不复制，避免与当前模板实际依赖混淆。
 
 ## 文件映射
 
@@ -51,7 +54,11 @@
 - `templates/shared/ReplayBuffer.cs.template`：由旧 `platform/Repeat.cs` 改写，改为构造函数注入输出回调和可配置历史长度，并将临时优先项移出普通历史以修正过期选项仍可被重读的问题。
 - `templates/speech/windows/README.zh-CN.md` 与 `docs/speech/windows-native.zh-CN.md`：整理适配器选用、线程、编码、恢复、验证和第三方许可边界。
 - `docs/speech/replay-buffer.zh-CN.md`：整理重读缓冲的规则、与模板单一语音出口的关系及验收要点。
-- `docs/distribution-guide.md`、`docs/engines/unity-rules.zh-CN.md` 与 `skills/speech/SKILL.md`：仅补入与现有模板规则一致的摘要、注意事项和入口链接。
+- `docs/distribution-guide.md`、`docs/engines/unity-rules.zh-CN.md` 与 `skills/speech/SKILL.md`：仅补入与现有模板规则一致的摘要、注意事项和入口链接；发布指南另引用第三方组件与声明样板、归档产物核对。
+- `templates/player-docs/third-party-notices.md.template`：由旧 `NOTICE.md` 与 `docs/licenses.md` 的通用结构改写，保留 MIT 来源声明，供项目根目录或发行包按实际组件填写。
+- `scripts/hooks/Test-StagedGameCode.ps1`：由旧 `build/check-staged.ps1.template` 的通用暂存防护思路改写，保留暂存区内容检查，去除硬编码游戏目录、旧模式键规则和全仓库 BOM 要求。
+- `docs/il2cpp-reverse-engineering-guide.zh-CN.md` 与 `templates/bepinex-il2cpp/README.zh-CN.md`：补入旧 IL2CPP 静默失败项目，去除旧框架类型名和默认扫描做法。
+- `docs/practice-lessons-unity.zh-CN.md`、`docs/practice-lessons-cross-engine.zh-CN.md`、`docs/git-github-guide.md`：补入旧陷阱清单中仍适用的输入、标签、可见性、配置、诊断、PowerShell 兼容和 Git 治理条目。
 - `docs/interaction-form-guide.zh-CN.md` 与 `templates/shared/interaction-form-check.md.template`：由旧 `docs/交互形态纪律.md`、`docs/templates/交互形态判定.md` 改写并接入模板例外与证据等级。
 - `templates/shared/feasibility.md.template`：由旧 `docs/templates/无障碍可行性验证.md` 改写，跨引擎并接入真实文本、证据等级和测试通道边界。
 - `templates/shared/test-questionnaire.md.template`：由旧 `docs/templates/测试问卷.md` 改写，去除具体加载器、读屏器、按键和固定游戏段落，保留硬回归要求和反馈隐私。

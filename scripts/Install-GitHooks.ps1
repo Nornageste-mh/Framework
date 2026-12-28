@@ -24,4 +24,4 @@ foreach ($name in @('pre-commit','Test-StagedGameCode.ps1')) {
 foreach ($name in @('pre-commit','Test-StagedGameCode.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "hooks/$name") -Destination (Join-Path $hooksFull $name)
 }
-Write-Output '暂存内容检查已安装。需要 PowerShell 7；检查 reverse/decompiled 路径与暂存的反编译标记。'
+Write-Output '暂存内容检查已安装。需要 PowerShell 7；检查私有目录、反编译标记、临时提交文件与二进制归档。'
