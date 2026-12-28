@@ -1,0 +1,118 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace NAMESPACE
+{
+    /// <summary>Optional Windows Prism v0.18.2 binding. Include the shared SpeechQueue.</summary>
+    public static class ScreenReader
+    {
+        [DllImport("kernel32.dll", EntryPoint="LoadLibraryExW", CharSet=CharSet.Unicode, SetLastError=true)]
+        private static extern IntPtr LoadLibraryEx(string file,IntPtr reserved,uint flags);
+        [DllImport("kernel32.dll", ExactSpelling=true, CharSet=CharSet.Ansi)]
+        private static extern IntPtr GetProcAddress(IntPtr module,string name);
+        [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool FreeLibrary(IntPtr module);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr Init(IntPtr config);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr CreateBest(IntPtr context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Release(IntPtr handle);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr Name(IntPtr backend);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr Version();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Output(IntPtr backend,byte[] text,[MarshalAs(UnmanagedType.I1)] bool interrupt);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int StopBackend(IntPtr backend);
+
+        private static IntPtr _module, _context, _backend;
+        private static Release _freeBackend, _shutdown;
+        private static Output _output;
+        private static StopBackend _stop;
+        private static SpeechQueue _queue;
+        private static readonly object Gate = new object();
+        private static volatile bool _available;
+        /// <summary>Backend capability after initialization; actual audible output remains unverified.</summary>
+        public static bool IsAvailable { get { return _available; } }
+
+        private static T Bind<T>(string export) where T : class
+        {
+            IntPtr address = GetProcAddress(_module,export);
+            if (address == IntPtr.Zero) throw new MissingMethodException(export);
+            return (T)(object)Marshal.GetDelegateForFunctionPointer(address,typeof(T));
+        }
+        private static string Utf8(IntPtr pointer)
+        {
+            if (pointer == IntPtr.Zero) return null;
+            int length=0;
+            while (length < 4096 && Marshal.ReadByte(pointer,length) != 0) length++;
+            if (length == 4096) throw new InvalidDataException("Native string exceeds limit.");
+            byte[] bytes = new byte[length]; Marshal.Copy(pointer,bytes,0,length);
+            return new UTF8Encoding(false,true).GetString(bytes);
+        }
+
+        /// <summary>Pass an absolute path to the hash-verified x64 v0.18.2 DLL. No downloads happen here.</summary>
+        public static void Initialize(string libraryPath)
+        {
+            if (string.IsNullOrWhiteSpace(libraryPath) || !Path.IsPathRooted(libraryPath))
+                throw new ArgumentException("An absolute Prism path is required.");
+            string path = Path.GetFullPath(libraryPath);
+            lock (Gate)
+            {
+                if (_queue != null && _queue.IsAlive) return;
+                _queue = new SpeechQueue(() =>
+                {
+                    if (!File.Exists(path)) throw new FileNotFoundException("Prism library missing.",path);
+                    _module = LoadLibraryEx(path,IntPtr.Zero,0x8);
+                    if (_module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                    string version = Utf8(Bind<Version>("prism_version_string")());
+                    if (version != "0.18.2") throw new InvalidDataException("Unexpected Prism version: " + version);
+                    Init init = Bind<Init>("prism_init");
+                    CreateBest create = Bind<CreateBest>("prism_registry_create_best");
+                    _shutdown = Bind<Release>("prism_shutdown");
+                    _freeBackend = Bind<Release>("prism_backend_free");
+                    _output = Bind<Output>("prism_backend_output");
+                    _stop = Bind<StopBackend>("prism_backend_stop");
+                    Name name = Bind<Name>("prism_backend_name");
+                    _context = init(IntPtr.Zero);
+                    if (_context == IntPtr.Zero) throw new InvalidOperationException("Prism init failed.");
+                    _backend = create(_context);
+                    if (_backend == IntPtr.Zero) throw new InvalidOperationException("Prism backend unavailable.");
+                    DebugLogger.Warn("Prism binding: " + version + ", " + Utf8(name(_backend)));
+                    _available = true;
+                }, (text,interrupt) =>
+                {
+                    if (!_available) { DebugLogger.Warn("Prism output unavailable."); return; }
+                    if (text.IndexOf('\0') >= 0) { DebugLogger.Warn("Prism text contains embedded NUL."); return; }
+                    int result = _output(_backend,new UTF8Encoding(false,true).GetBytes(text + "\0"),interrupt);
+                    if (result != 0) DebugLogger.Warn("Prism output error " + result + "; no blind retry.");
+                }, () =>
+                {
+                    if (_backend != IntPtr.Zero && _stop != null)
+                    {
+                        int result = _stop(_backend);
+                        if (result != 0) DebugLogger.Warn("Prism stop error " + result);
+                    }
+                }, () =>
+                {
+                    _available = false;
+                    if (_backend != IntPtr.Zero) { _freeBackend(_backend); _backend = IntPtr.Zero; }
+                    if (_context != IntPtr.Zero) { _shutdown(_context); _context = IntPtr.Zero; }
+                    if (_module != IntPtr.Zero)
+                    {
+                        if (!FreeLibrary(_module)) DebugLogger.Warn("Prism DLL unload failed: " + Marshal.GetLastWin32Error());
+                        _module = IntPtr.Zero;
+                    }
+                    _freeBackend = _shutdown = null; _output = null; _stop = null;
+                });
+            }
+        }
+        /// <summary>Submit player-triggered text with interruption by default.</summary>
+        public static void Say(string text,bool interrupt=true) { _queue?.Say(text,interrupt); }
+        /// <summary>FIFO dispatch only; speech completion and reader recovery remain runtime tests.</summary>
+        public static void SayQueued(string text) { Say(text,false); }
+        /// <summary>Clear pending application speech and request backend stop.</summary>
+        public static void Stop() { _queue?.Stop(); }
+        /// <summary>Finish cleanup on the backend owner thread.</summary>
+        public static void Shutdown() { _queue?.Shutdown(); }
+    }
+}

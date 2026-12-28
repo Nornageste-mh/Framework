@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading;
+
+namespace NAMESPACE
+{
+    /// <summary>
+    /// One owner for native calls. FIFO dispatch is not a promise of backend speech completion.
+    /// Interrupt and stop remove stale application messages. No engine objects enter this queue.
+    /// </summary>
+    internal sealed class SpeechQueue
+    {
+        private sealed class Command { public string Text; public bool Interrupt; public bool Stop; public long Epoch; }
+        private readonly object _gate = new object();
+        private readonly BlockingCollection<Command> _pending = new BlockingCollection<Command>(128);
+        private readonly Thread _thread;
+        private bool _closed;
+        private long _epoch;
+
+        /// <summary>Whether the native owner thread is still running.</summary>
+        public bool IsAlive { get { return _thread.IsAlive; } }
+
+        /// <summary>Run initialization, dispatch and cleanup on one native owner thread.</summary>
+        public SpeechQueue(Action initialize, Action<string,bool> output, Action stop, Action shutdown)
+        {
+            _thread = new Thread(() =>
+            {
+                try
+                {
+                    initialize();
+                    foreach (Command command in _pending.GetConsumingEnumerable())
+                    {
+                        if (command.Epoch != Interlocked.Read(ref _epoch)) continue;
+                        if (command.Stop) stop(); else output(command.Text,command.Interrupt);
+                    }
+                }
+                catch (Exception ex) { DebugLogger.Warn("Speech owner failed: " + ex); }
+                finally
+                {
+                    try { stop(); } catch (Exception ex) { DebugLogger.Warn("Speech stop failed: " + ex); }
+                    try { shutdown(); } catch (Exception ex) { DebugLogger.Warn("Speech shutdown failed: " + ex); }
+                    lock (_gate) { _closed = true; _pending.Dispose(); }
+                }
+            }) { IsBackground = true, Name = "Accessibility speech" };
+            _thread.Start();
+        }
+
+        /// <summary>Submit plain text; interrupt discards stale pending application messages.</summary>
+        public void Say(string text, bool interrupt)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            DebugLogger.LogScreenReader(text);
+            lock (_gate)
+            {
+                if (_closed) return;
+                if (interrupt) ClearPending();
+                if (!_pending.TryAdd(new Command { Text=text, Interrupt=interrupt, Epoch=_epoch }))
+                    DebugLogger.Warn("Speech application queue full; message rejected.");
+            }
+        }
+        /// <summary>Discard pending messages and request native stop on the owner.</summary>
+        public void Stop()
+        {
+            lock (_gate)
+            {
+                if (_closed) return;
+                ClearPending();
+                _pending.TryAdd(new Command { Stop=true, Epoch=_epoch });
+            }
+        }
+        private void ClearPending()
+        {
+            Interlocked.Increment(ref _epoch);
+            Command ignored;
+            while (_pending.TryTake(out ignored)) { }
+        }
+        /// <summary>Close the queue; blocked native calls retain resources on their owner.</summary>
+        public void Shutdown()
+        {
+            lock (_gate)
+            {
+                if (!_closed) { _closed = true; ClearPending(); _pending.CompleteAdding(); }
+            }
+            if (Thread.CurrentThread != _thread && !_thread.Join(2000))
+                DebugLogger.Warn("Speech owner still finishing; native resources remain with that thread.");
+        }
+    }
+}

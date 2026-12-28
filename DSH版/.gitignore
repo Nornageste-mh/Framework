@@ -1,0 +1,44 @@
+# DSH 项目技能目录 .dsh/skills 随模板保留，不整体忽略。
+# 保留原 Codex 本地设置忽略项作兼容；DSH 版不依赖这些目录
+.Codex/
+.codex/
+
+# 构建输出
+bin/
+obj/
+
+# 本机逆向资料
+decompiled/
+reverse/
+
+# 私有运行诊断与内存转储
+runtime-logs/
+*.dmp
+*.mdmp
+*.wer
+
+# 虚幻游戏产生的本地资料；仅在 docs 中记录必要结论
+CXXHeaderDump/
+UHTHeaderDump/
+dumps/
+extracted-game-assets/
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# 编辑器本地文件
+.vs/
+.vscode/
+*.user
+*.suo
+
+# 不属于模板的内部笔记
+docs/Codex-md-improvements.md
+docs/lessons-from-starcomaccess.md
+
+# 本地分析与压缩文件
+age-of-decadence-analyse.txt
+nul
+*.zip

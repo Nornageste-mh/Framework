@@ -1,0 +1,4 @@
+interface:
+  display_name: "游戏图片与动画口述"
+  short_description: "核对真实画面与剧情上下文，编写具体可懂且不越界的无障碍口述"
+  default_prompt: "请用 $game-audio-description 核对当前游戏素材与调用上下文，为缺失视觉信息编写有来源的口述并保存复测记录。"

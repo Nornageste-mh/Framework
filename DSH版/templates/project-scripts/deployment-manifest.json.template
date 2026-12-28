@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "gameExecutable": "GAME.exe",
+  "expectedGameSha256": "填入真实程序的64位十六进制SHA256",
+  "files": [
+    {
+      "source": "MODNAME.dll",
+      "target": "BepInEx/plugins/MODNAME/MODNAME.dll",
+      "expectedSourceSha256": "填入当前发行文件的SHA256",
+      "expectedOriginalSha256": null,
+      "shared": false,
+      "ownerApproval": "模组自有文件；共享文件另记录所有者和已授权范围"
+    }
+  ]
+}
+

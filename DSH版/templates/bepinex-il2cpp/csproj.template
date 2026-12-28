@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>TARGET_FRAMEWORK</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings><Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion><AssemblyName>MODNAME</AssemblyName><RootNamespace>NAMESPACE</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup><Compile Remove="reverse\**;decompiled\**;templates\**;.dsh\**;.agents\**;scripts\checks\**" /></ItemGroup>
+  <ItemGroup>
+    <Reference Include="BepInEx.Core"><HintPath>GAME_DIRECTORY\BepInEx\core\BepInEx.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP"><HintPath>GAME_DIRECTORY\BepInEx\core\BepInEx.Unity.IL2CPP.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>GAME_DIRECTORY\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>GAME_DIRECTORY\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <!-- Add exact-build interop references only when the feature needs them. No build-time deployment. -->
+</Project>

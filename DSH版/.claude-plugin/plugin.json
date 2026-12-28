@@ -1,0 +1,18 @@
+{
+  "name": "game-access-kit",
+  "displayName": "游戏无障碍开发工具包（中文模板整合版）",
+  "version": "0.1.0",
+  "description": "经授权整理的中文游戏无障碍开发技能：项目开始、调查、加载、语音、界面文本、扫描和自动行走；以中文模板约束为主，Prism 为可选实现。",
+  "author": {
+    "name": "Pyrhame / Access Guild"
+  },
+  "homepage": "https://www.patreon.com/c/AccessGuild",
+  "keywords": [
+    "无障碍",
+    "盲人",
+    "读屏器",
+    "游戏模组",
+    "中文",
+    "Prism"
+  ]
+}

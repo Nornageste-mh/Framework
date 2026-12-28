@@ -1,0 +1,49 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    按版本收据恢复明确文件；不删除目录或覆盖更新后的不同文件。
+#>
+param([Parameter(Mandatory)][string]$ReceiptPath,[switch]$DryRun)
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/FileSafety.ps1"
+$receiptFull=[IO.Path]::GetFullPath($ReceiptPath); Assert-NoReparse $receiptFull
+$backup=[IO.Path]::GetDirectoryName($receiptFull)
+$receipt=Get-Content -LiteralPath $receiptFull -Raw -Encoding UTF8 | ConvertFrom-Json
+if($receipt.schema -ne 1 -or -not $receipt.files.Count){throw '收据不完整。'}
+$game=[IO.Path]::GetFullPath($receipt.gamePath); Assert-Separate $game $backup
+$gameExe=Child-Path $game $receipt.gameExecutable
+Assert-Hash (Hash-Of $gameExe) $receipt.gameHash '当前游戏程序'
+$plan=[Collections.Generic.List[object]]::new(); $seen=@{}
+foreach($entry in $receipt.files) {
+    $target=Child-Path $game $entry.target
+    if($target -eq $gameExe){throw '不能将游戏主程序作为恢复目标。'}
+    if($seen.ContainsKey($target)){throw '重复目标。'}; $seen[$target]=$true
+    if(Test-Path -LiteralPath $target -PathType Container){throw '目标已经变成目录。'}
+    $current=Hash-Of $target; $source=$null
+    if($entry.originalHash) {
+        $source=Child-Path $backup $entry.backupFile
+        Assert-Hash (Hash-Of $source) $entry.originalHash '恢复原件'
+    }
+    $already=($current -eq $entry.originalHash)
+    if(-not $already){Assert-Hash $current $entry.deployedHash '当前模组文件；更新或其他修改不得覆盖'}
+    $plan.Add([pscustomobject]@{target=$target;source=$source;originalHash=$entry.originalHash;currentHash=$current;skip=$already})
+}
+if($DryRun){$plan.ToArray() | ConvertTo-Json -Depth 5; exit 0}
+foreach($entry in $plan) {
+    if($entry.skip){continue}
+    if((Hash-Of $entry.target) -ne $entry.currentHash){throw '目标在检查后变化，停止恢复。'}
+    if($entry.source) {
+        $staging=$entry.target+'.restore-staging-'+[guid]::NewGuid().ToString('N')
+        try {
+            [IO.File]::Copy($entry.source,$staging,$false)
+            Assert-Hash (Hash-Of $staging) $entry.originalHash '待恢复文件'
+            [IO.File]::Move($staging,$entry.target,$true)
+        } finally {
+            if(Test-Path -LiteralPath $staging){Assert-NoReparse $staging; Remove-Item -LiteralPath $staging -Force}
+        }
+    } else {
+        # Target is the checked absolute file within GamePath; never recursively delete a directory.
+        Remove-Item -LiteralPath $entry.target -Force
+    }
+}
+Write-Output '收据中的文件已恢复或本来就是原状；备份与目录保留。'

@@ -1,0 +1,35 @@
+#Requires -Version 7.0
+# Shared path and hash checks. No file mutation occurs in this helper.
+function Assert-NoReparse([string]$Path) {
+    $probe=[IO.Path]::GetFullPath($Path)
+    while($probe) {
+        if((Test-Path -LiteralPath $probe) -and
+            ((Get-Item -LiteralPath $probe -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "拒绝重解析路径：$probe"
+        }
+        $probe=[IO.Path]::GetDirectoryName($probe)
+    }
+}
+function Child-Path([string]$Root,[string]$Relative) {
+    if([string]::IsNullOrWhiteSpace($Relative) -or [IO.Path]::IsPathRooted($Relative) -or
+        $Relative.Contains(':') -or ($Relative -split '[\\/]') -contains '..') { throw "清单须为范围内相对路径：$Relative" }
+    $fullRoot=[IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
+    $full=[IO.Path]::GetFullPath([IO.Path]::Combine($fullRoot,$Relative))
+    if(-not $full.StartsWith($fullRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw "路径越界：$Relative" }
+    Assert-NoReparse $full
+    return $full
+}
+function Hash-Of([string]$Path) {
+    if(-not(Test-Path -LiteralPath $Path -PathType Leaf)){return $null}
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+function Assert-Hash([string]$Actual,[string]$Expected,[string]$Label) {
+    if($Expected -notmatch '^[a-fA-F0-9]{64}$' -or $Actual -ne $Expected) { throw "$Label 指纹不符或清单未填写。" }
+}
+function Assert-Separate([string]$First,[string]$Second) {
+    $a=[IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($First))
+    $b=[IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Second))
+    if($a -eq $b -or $a.StartsWith($b+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or
+        $b.StartsWith($a+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw '游戏、发行与备份目录必须相互独立。' }
+}
+

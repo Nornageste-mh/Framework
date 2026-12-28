@@ -1,0 +1,82 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    依明确清单部署，先核全部指纹，再记录版本原件与恢复收据。
+.DESCRIPTION
+    游戏应已关闭。拒绝未知覆盖、重解析路径、共享文件无所有者说明与重复备份目录。
+    失败时保留收据，先核当前文件再恢复；不自动覆盖已经变化的游戏更新。
+#>
+param(
+    [Parameter(Mandatory)][string]$GamePath,
+    [Parameter(Mandatory)][string]$ReleasePath,
+    [Parameter(Mandatory)][string]$ManifestPath,
+    [Parameter(Mandatory)][string]$BackupDirectory,
+    [switch]$DryRun
+)
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/FileSafety.ps1"
+$game=[IO.Path]::GetFullPath($GamePath)
+$release=[IO.Path]::GetFullPath($ReleasePath)
+$backup=[IO.Path]::GetFullPath($BackupDirectory)
+foreach($root in @($game,$release,$backup)){Assert-NoReparse $root}
+Assert-Separate $game $release; Assert-Separate $game $backup; Assert-Separate $release $backup
+if(-not(Test-Path -LiteralPath $game -PathType Container) -or -not(Test-Path -LiteralPath $release -PathType Container)){throw '游戏或发行目录不存在。'}
+if(Test-Path -LiteralPath $backup){throw '备份目录已存在；请核对原收据或使用新的版本目录，不重复覆盖。'}
+$manifest=Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if($manifest.schema -ne 1 -or -not $manifest.files.Count){throw '清单格式不正确或为空。'}
+$gameExe=Child-Path $game $manifest.gameExecutable
+Assert-Hash (Hash-Of $gameExe) $manifest.expectedGameSha256 '游戏程序'
+$seen=@{}; $entries=[Collections.Generic.List[object]]::new(); $index=0
+foreach($file in $manifest.files) {
+    $source=Child-Path $release $file.source
+    $target=Child-Path $game $file.target
+    if($seen.ContainsKey($target) -or $target -eq $gameExe){throw '重复目标或试图改写游戏身份程序。'}
+    $seen[$target]=$true
+    if($file.shared -and [string]::IsNullOrWhiteSpace($file.ownerApproval)){throw '共享文件必须有明确的所有者与授权记录。'}
+    Assert-Hash (Hash-Of $source) $file.expectedSourceSha256 '发行文件'
+    $original=Hash-Of $target
+    if(Test-Path -LiteralPath $target -PathType Container){throw '目标是目录。'}
+    if($null -eq $file.expectedOriginalSha256) {
+        if($original){throw "目标已存在但清单要求新增：$target"}
+    } else { Assert-Hash $original $file.expectedOriginalSha256 '现有目标' }
+    $entries.Add([pscustomobject]@{
+        target=$file.target; source=$file.source; deployedHash=$file.expectedSourceSha256
+        originalHash=$original; backupFile=$(if($original){'original/'+$index}else{$null})
+        shared=[bool]$file.shared; ownerApproval=$file.ownerApproval
+    }); $index++
+}
+$receipt=[pscustomobject]@{
+    schema=1; gamePath=$game; gameExecutable=$manifest.gameExecutable
+    gameHash=$manifest.expectedGameSha256; createdUtc=[DateTime]::UtcNow.ToString('o')
+    state='已检查，尚未完成部署'; files=$entries.ToArray()
+}
+if($DryRun){$receipt | ConvertTo-Json -Depth 6; exit 0}
+[IO.Directory]::CreateDirectory($backup) | Out-Null
+# Save originals and a recovery receipt before the first mutation in the game.
+foreach($entry in $entries) {
+    if($entry.originalHash) {
+        $save=Child-Path $backup $entry.backupFile
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($save)) | Out-Null
+        [IO.File]::Copy((Child-Path $game $entry.target),$save,$false)
+        Assert-Hash (Hash-Of $save) $entry.originalHash '备份原件'
+    }
+}
+$receiptPath=Child-Path $backup 'receipt.json'
+$receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+foreach($entry in $entries) {
+    $target=Child-Path $game $entry.target; $source=Child-Path $release $entry.source
+    if((Hash-Of $target) -ne $entry.originalHash){throw '目标在检查后变化；保留收据，停止部署。'}
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+    $staging=$target+'.access-staging-'+[guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::Copy($source,$staging,$false)
+        Assert-Hash (Hash-Of $staging) $entry.deployedHash '待部署文件'
+        [IO.File]::Move($staging,$target,$true)
+    } finally {
+        if(Test-Path -LiteralPath $staging){Assert-NoReparse $staging; Remove-Item -LiteralPath $staging -Force}
+    }
+}
+$receipt.state='已部署；游戏内尚未验证'
+$receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+Write-Output "部署完成，恢复收据：$receiptPath。游戏内结果待验证。"
+
